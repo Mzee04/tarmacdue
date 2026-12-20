@@ -230,7 +230,7 @@ export default function TarmacDue() {
             <span className="text-runway">The airline may owe you cash.</span>
           </h1>
           <p className="mt-4 max-w-xl text-lg text-gray-300">
-            Nigeria&apos;s aviation rules can give you a refund, 25% compensation and more when an airline cancels or delays you. Most passengers
+            Nigeria&apos;s aviation rules can give you a refund, 25% compensation and more when an airline cancels you, and care and refunds when it delays you. Most passengers
             take the rebooking and never ask. TarmacDue estimates what you may be able to claim, cites the section, and writes the letters.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -266,7 +266,7 @@ export default function TarmacDue() {
               />
             </div>
           </div>
-          {fired && form.disruption !== "bag" && !unsupportedIntlDelay && (
+          {fired && form.disruption === "cancellation" && (
             <div className="no-print mt-3">
               <p className="mb-1.5 text-xs uppercase tracking-widest text-gray-400">What caused it? Change it and watch the card</p>
               <RadioGroup label="Cause" value={form.cause} options={CAUSE_OPTIONS.map(([v, l]) => [v, l])} onChange={(v) => setCause(v as Cause)} cols />
@@ -358,7 +358,7 @@ export default function TarmacDue() {
                   onH={(v) => set("delayH", v)}
                   onM={(v) => set("delayM", v)}
                   errors={fieldErrors.delay}
-                  hint="2 h: refreshments · over 3 h: refund or new flight if you don't travel · over 6 h: 25%."
+                  hint="2 h: refreshments and calls · over 3 h: refund or new flight if you don't travel · night delays: hotel."
                 />
               )}
               {form.disruption === "cancellation" && (
@@ -461,7 +461,13 @@ export default function TarmacDue() {
           </Step>
 
           <Step n={2} title="What did the airline say caused it?">
-            <p className="mb-3 text-sm text-gray-400">This decides whether the airline can refuse compensation. Your refund doesn&apos;t depend on it.</p>
+            <p className="mb-3 text-sm text-gray-400">
+              {form.disruption === "delay"
+                ? "For a domestic delay the cause doesn't change anything: Part 19 gives care, and beyond 3 hours a refund or a new flight if you don't travel."
+                : form.disruption === "bag"
+                  ? "The cause doesn't change the delayed-bag payment."
+                  : "This decides whether the airline can refuse compensation. Your refund doesn't depend on it."}
+            </p>
             <div
               role="radiogroup"
               aria-label="Cause"

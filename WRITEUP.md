@@ -17,11 +17,11 @@ One click on **Fire it for me** shows the sample: Lagos to Abuja, ₦105,500, ca
 
 ## How it's built
 
-Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 154 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
+Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 160 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
 
 ## What was hard
 
-The regulation's text. Section numbers and thresholds come from the NCAA's published Part 19. Some of it is odd: international delays of 2 to 4 hours point to 30% compensation, longer ones only to a meal. Rather than guess, TarmacDue covers delays within Nigeria and says why in the README.
+The regulation's text. Section numbers and thresholds come from the NCAA's published Part 19. Some of it is odd: the published PDF lists international-delay rules in its contents but doesn't print them. Rather than guess, TarmacDue covers delays within Nigeria and says why in the README. Domestic delays get care, and a refund if you choose not to travel, but no cash compensation.
 
 ## Credits
 

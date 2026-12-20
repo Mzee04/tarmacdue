@@ -303,7 +303,7 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     causeNote = causeText(input.cause, compOwed, "19.7.1.3", lines.some((l) => l.key === "refund"));
   } else if (input.disruption === "delay") {
     if (!domestic) {
-      // 19.6.2.1 reads oddly (30% for 2-4 h, only care beyond); out of scope, see README Limits
+      // the published Part 19 PDF prints no international-delay rules; out of scope, see README Limits
       return {
         ok: false,
         errors: [
@@ -332,26 +332,15 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
       } else if (choice === "refund" || choice === "reroute") {
         notes.push("The refund or new-flight choice starts only beyond 3 hours (19.6.1.1(b)).");
       }
-      let compOwed = false;
-      if (delay > 6 * H) {
-        compOwed = true;
-        const line: MoneyLine = {
-          key: "compensation",
-          label: "Lengthy-delay compensation (25% of fare)",
-          minor: percentOf(fareMinor, compPct),
-          currency: input.currency,
-          cite: `19.6.1.1(d), ${compCite}`,
-          math: fmtPct(fareText(), compPct),
-        };
-        if (extraordinary) atRisk.push(line);
-        else lines.push(line);
-        notes.push("Over 6 hours is a lengthy delay under 19.6.1.1(d).");
-      }
       if (delay < 2 * H) notes.push("Under 2 hours, the airline only has to tell you the reason within 30 minutes of departure time (19.6.1.1).");
       else if (delay <= 3 * H) notes.push("The refund option starts beyond 3 hours (19.6.1.1(b)).");
-      if (delay >= 2 * H && delay <= 6 * H) notes.push("Compensation starts when the delay is more than 6 hours (19.6.1.1(d)).");
+      if (delay >= 2 * H)
+        notes.push(
+          "Part 19 gives no cash compensation for a domestic delay: it gives care, and beyond 3 hours a refund or a new flight if you choose not to travel (19.6.1.1).",
+        );
       if (delay >= 2 * H) notes.push("Delayed between 10 PM and 4 AM, or the airport closed? You're also owed a hotel and transport (19.6.1.1(c)).");
-      causeNote = causeText(input.cause, compOwed, "19.6.1.2", lines.some((l) => l.key === "refund"));
+      causeNote =
+        "The cause doesn't change a domestic delay: Part 19 gives care, and beyond 3 hours a refund or a new flight if you choose not to travel, whatever the cause (19.6.1.1).";
     }
   } else if (input.disruption === "bag") {
     const late = asMinutes(input.bagLateMinutes, "Bag delay", errors);

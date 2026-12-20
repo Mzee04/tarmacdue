@@ -162,19 +162,19 @@ describe("domestic delay (19.6.1.1)", () => {
   it("3h01 with new flight chosen: no cash", () => {
     expect(ok(delay(3 * H + 1, { choice: "reroute" })).lines).toEqual([]);
   });
-  it("6h00: not yet a lengthy delay", () => {
+  it("6h00 with refund chosen: refund only", () => {
     expect(keys(ok(delay(6 * H)))).toEqual(["refund"]);
   });
-  it("6h01: lengthy delay adds 25%", () => {
+  it("6h01 with refund chosen: refund only, no delay compensation", () => {
     const r = ok(delay(6 * H + 1));
-    expect(total(r)).toBe(13_187_500);
-    expect(r.lines.find((l) => l.key === "compensation")!.cite).toBe("19.6.1.1(d), 19.8.1.1(a)");
+    expect(keys(r)).toEqual(["refund"]);
+    expect(total(r)).toBe(10_550_000);
+    expect(r.atRisk).toEqual([]);
   });
-  it("6h01 extraordinary: 25% at risk under 19.6.1.2, refund stands", () => {
+  it("6h01 extraordinary: still no delay compensation, refund stands", () => {
     const r = ok(delay(6 * H + 1, { cause: "extraordinary" }));
     expect(total(r)).toBe(10_550_000);
-    expect(r.atRisk[0].minor).toBe(2_637_500);
-    expect(r.causeNote).toMatch(/19\.6\.1\.2/);
+    expect(r.atRisk).toEqual([]);
   });
 });
 

@@ -87,19 +87,37 @@ describe("2. delays: 'I still took the flight' is the default", () => {
     const s = editForm(fireSample(), "disruption", "delay");
     expect(s.form.choice).toBe("flew");
   });
-  it("7 h delay, took the flight: 25% only, no fare refund", () => {
+  it("7 h delay, took the flight: ₦0 cash, care only, no demand letters", () => {
     const r = ok(delay(7 * H));
-    expect(keys(r)).toEqual(["compensation"]);
-    expect(total(r)).toBe(2_637_500);
+    expect(r.lines).toEqual([]);
+    expect(r.atRisk).toEqual([]);
+    expect(total(r)).toBe(0);
+    expect(r.care.map((c) => c.key)).toEqual(["refreshments", "calls"]);
     expect(r.notes.join(" ")).toMatch(/took the delayed flight/);
-    const l = buildLetters(r, details);
-    expect(l.airline).not.toContain("Full ticket refund");
-    expect(l.airline).toContain("Total claimed: ₦26,375.");
+    expect(noCashOwed(r)).toBe(true);
   });
-  it("7 h delay, chose not to travel: refund + 25%", () => {
+  it("7 h delay, chose not to travel: refund only", () => {
     const r = ok(delay(7 * H, { choice: "refund" }));
-    expect(keys(r)).toEqual(["refund", "compensation"]);
-    expect(total(r)).toBe(13_187_500);
+    expect(keys(r)).toEqual(["refund"]);
+    expect(total(r)).toBe(10_550_000);
+    expect(noCashOwed(r)).toBe(false);
+  });
+  it("7 h delay, new flight chosen: no cash", () => {
+    expect(ok(delay(7 * H, { choice: "reroute" })).lines).toEqual([]);
+  });
+  it.each([7 * H, 12 * H, 30 * H])("delay of %i minutes never adds compensation or cites the removed delay-compensation sections", (m) => {
+    for (const choice of ["flew", "refund", "reroute"] as const) {
+      for (const cause of ["airline", "unknown", "extraordinary"] as const) {
+        const r = ok(delay(m, { choice, cause }));
+        const all = [...r.lines, ...r.atRisk, ...r.conditional];
+        expect(all.some((l) => l.key === "compensation")).toBe(false);
+        const cites = [...r.citations, r.causeNote, ...r.notes, ...r.care.map((c) => c.cite)].join(" ");
+        expect(cites).not.toMatch(/19\.6\.1\.1\(d\)|19\.6\.1\.2/);
+      }
+    }
+  });
+  it("domestic cancellation sample still gives ₦131,875", () => {
+    expect(total(ok(SAMPLE_INPUT))).toBe(13_187_500);
   });
   it("4 h delay, took the flight: no cash, care only", () => {
     const r = ok(delay(4 * H));
@@ -294,5 +312,17 @@ describe("10. evidence checklist", () => {
     expect(evidenceItems("bag", false).join(" ")).toContain("Baggage tag");
     expect(evidenceItems("delay", false).join(" ")).toContain("Delay notice");
     expect(evidenceItems("cancellation", true).join(" ")).toContain("alternative flight");
+  });
+});
+
+describe("7 h domestic delay card", () => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  it("shows ₦0 and no 25% or unverified delay citations when the passenger flew", () => {
+    const r = computeClaim({ ...SAMPLE_INPUT, disruption: "delay", delayMinutes: 7 * H, choice: "flew" });
+    const t = text(renderToStaticMarkup(createElement(ClaimCard, { result: r, details: SAMPLE_DETAILS, today: "2026-12-20", isSample: false })));
+    expect(t).toContain("₦0");
+    expect(t).not.toContain("25%");
+    expect(t).not.toMatch(/19\.6\.1\.1\(d\)|19\.6\.1\.2/);
+    expect(t).toMatch(/refreshments/i);
   });
 });
