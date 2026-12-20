@@ -1101,7 +1101,7 @@ function LettersPanel({
       )}
 
       <label className="mb-1.5 block text-xs text-gray-400" htmlFor="letter-editor">
-        You can edit this letter before copying or downloading.
+        You can edit this letter before copying or downloading. Fill in your details first. Changing any input resets your manual edits.
       </label>
       <textarea
         id="letter-editor"
