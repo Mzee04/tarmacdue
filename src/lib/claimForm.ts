@@ -64,10 +64,12 @@ export interface Eligibility {
   covered: boolean;
   confirmed: boolean;
   airlineInitiated: boolean;
-  /** ticked = "I haven't already received a refund" (baggage: the delayed-bag payment) */
-  noRefundReceived: boolean;
-  /** ticked = "I haven't already received Part 19 compensation" */
-  noCompensationReceived: boolean;
+  /** opt-in deduction: ticked ONLY if the refund was already received (baggage: the delayed-bag first-needs payment). Unticked = not received. */
+  refundAlreadyReceived: boolean;
+  /** opt-in deduction: ticked ONLY if Part 19 compensation was already received. Unticked = not received. */
+  compensationAlreadyReceived: boolean;
+  /** baggage opt-in deduction: ticked ONLY if the checked-bag fee refund was already received */
+  bagFeeAlreadyReceived: boolean;
   unusedPortion: boolean;
 }
 
@@ -142,18 +144,20 @@ export const DEFAULT_ELIGIBILITY: Eligibility = {
   covered: true,
   confirmed: true,
   airlineInitiated: true,
-  noRefundReceived: true,
-  noCompensationReceived: true,
+  refundAlreadyReceived: false,
+  compensationAlreadyReceived: false,
+  bagFeeAlreadyReceived: false,
   unusedPortion: true,
 };
 
-/** personal mode: nothing confirmed until the passenger ticks it */
+/** personal mode: nothing confirmed until the passenger ticks it; the "already received" deductions start unticked (= not received) */
 export const UNCONFIRMED_ELIGIBILITY: Eligibility = {
   covered: false,
   confirmed: false,
   airlineInitiated: false,
-  noRefundReceived: false,
-  noCompensationReceived: false,
+  refundAlreadyReceived: false,
+  compensationAlreadyReceived: false,
+  bagFeeAlreadyReceived: false,
   unusedPortion: false,
 };
 
@@ -161,13 +165,18 @@ export interface EligibilityQuestion {
   key: EligibilityKey;
   label: string;
   why: string;
-  /** confirm: must be ticked before an estimate or letter. refund / compensation: unticked removes only that part. */
-  effect: "confirm" | "refund" | "compensation";
+  /**
+   * confirm: must be ticked before an estimate or letter.
+   * refund / compensation / bagFee: optional "already received" deductions, ticked ONLY if true; they remove only that part.
+   */
+  effect: "confirm" | "refund" | "compensation" | "bagFee";
+  /** true for the optional "already received" deductions, which are never required */
+  optional?: boolean;
 }
 
 const Q_COVERED: EligibilityQuestion = {
   key: "covered",
-  label: "The flight is covered by Nigerian rules: it left Nigeria, or it flew into Nigeria from abroad",
+  label: "This flight was within, from, or into Nigeria",
   why: "Part 19 applies to flights within Nigeria, flights from Nigeria, and flights into Nigeria from abroad unless you were already compensated there (19.2.1.1).",
   effect: "confirm",
 };
@@ -197,10 +206,18 @@ export function eligibilityQuestions(form: Pick<Form, "disruption" | "scope" | "
         effect: "confirm",
       },
       {
-        key: "noRefundReceived",
-        label: "I haven't already received the delayed-bag payment for this bag",
-        why: "If the airline already paid the delayed-bag first-needs payment, there is nothing left to claim for it.",
+        key: "refundAlreadyReceived",
+        label: "I already received the delayed-bag first-needs payment for this bag (tick only if true)",
+        why: "If the airline already paid the delayed-bag first-needs payment, there is nothing left to claim for it. The checked-bag fee refund is separate.",
         effect: "refund",
+        optional: true,
+      },
+      {
+        key: "bagFeeAlreadyReceived",
+        label: "I already received my checked-bag fee refund (tick only if true)",
+        why: "The checked-bag fee refund (19.18.2.1(d)) is separate from the first-needs payment, so each is deducted only if you tick it.",
+        effect: "bagFee",
+        optional: true,
       },
     ];
   }
@@ -236,18 +253,20 @@ export function eligibilityQuestions(form: Pick<Form, "disruption" | "scope" | "
   ];
   if (refund) {
     out.push({
-      key: "noRefundReceived",
-      label: "I haven't already received a refund for this ticket",
-      why: "If the airline already refunded the ticket, the refund isn't claimed again. Compensation is separate.",
+      key: "refundAlreadyReceived",
+      label: "I already received a refund for this ticket (tick only if true)",
+      why: "If the airline already refunded the ticket, the refund isn't claimed again. Compensation is separate. Leave unticked if you haven't received it.",
       effect: "refund",
+      optional: true,
     });
   }
   if (form.disruption === "cancellation") {
     out.push({
-      key: "noCompensationReceived",
-      label: "I haven't already received Part 19 compensation for this cancellation",
-      why: "If the airline already paid the Part 19 compensation, it isn't claimed again. A refund is separate.",
+      key: "compensationAlreadyReceived",
+      label: "I already received Part 19 compensation for this disruption (tick only if true)",
+      why: "If the airline already paid the Part 19 compensation, it isn't claimed again. A refund is separate. Leave unticked if you haven't received it.",
       effect: "compensation",
+      optional: true,
     });
   }
   if (refund) out.push(Q_UNUSED);
@@ -265,10 +284,12 @@ export function eligibilityQuestions(form: Pick<Form, "disruption" | "scope" | "
 export interface EligibilityStatus {
   /** core questions not yet confirmed: no estimate and no letter until they are ticked */
   unconfirmed: string[];
-  /** the refund (baggage: delayed-bag payment) is not claimed because it was already received */
+  /** the refund (baggage: delayed-bag first-needs payment) is not claimed because the passenger ticked "already received" */
   refundAlreadyPaid: boolean;
-  /** compensation is not claimed because it was already received */
+  /** compensation is not claimed because the passenger ticked "already received" */
   compensationAlreadyPaid: boolean;
+  /** baggage: the checked-bag fee refund is not claimed because the passenger ticked "already received" */
+  bagFeeAlreadyPaid: boolean;
   /** notes to show on the card */
   notes: string[];
 }
@@ -276,20 +297,26 @@ export interface EligibilityStatus {
 export function eligibilityStatus(e: Eligibility, form: Pick<Form, "disruption" | "scope" | "choice">): EligibilityStatus {
   const qs = eligibilityQuestions(form);
   const unconfirmed = qs.filter((q) => q.effect === "confirm" && !e[q.key]).map((q) => q.why);
-  const refundQ = qs.find((q) => q.effect === "refund");
-  const compQ = qs.find((q) => q.effect === "compensation");
-  const refundAlreadyPaid = !!refundQ && !e[refundQ.key];
-  const compensationAlreadyPaid = !!compQ && !e[compQ.key];
+  // deductions are positive opt-ins: unticked means NOT received, so nothing is dropped
+  const refundAlreadyPaid = qs.some((q) => q.effect === "refund") && !!e.refundAlreadyReceived;
+  const compensationAlreadyPaid = qs.some((q) => q.effect === "compensation") && !!e.compensationAlreadyReceived;
+  const bagFeeAlreadyPaid = qs.some((q) => q.effect === "bagFee") && !!e.bagFeeAlreadyReceived;
   const notes: string[] = [];
   if (refundAlreadyPaid)
     notes.push(
       form.disruption === "bag"
-        ? "Delayed-bag payment already received (or not confirmed as not received): it isn't claimed."
-        : "Refund already received (or not confirmed as not received): the refund isn't claimed. Compensation can still be claimed.",
+        ? "Delayed-bag first-needs payment already received: it isn't claimed. The checked-bag fee refund is separate."
+        : "Refund already received: the refund isn't claimed. Compensation can still be claimed.",
     );
+  if (bagFeeAlreadyPaid) notes.push("Checked-bag fee refund already received: it isn't claimed. The delayed-bag first-needs payment is separate.");
   if (compensationAlreadyPaid)
-    notes.push("Compensation already received (or not confirmed as not received): compensation isn't claimed. A refund can still be claimed.");
-  return { unconfirmed, refundAlreadyPaid, compensationAlreadyPaid, notes };
+    notes.push("Compensation already received: compensation isn't claimed. A refund can still be claimed.");
+  return { unconfirmed, refundAlreadyPaid, compensationAlreadyPaid, bagFeeAlreadyPaid, notes };
+}
+
+/** the step number of the eligibility check: the Cause step (2) is only shown for cancellations */
+export function eligibilityStepNumber(disruption: Disruption): number {
+  return disruption === "cancellation" ? 3 : 2;
 }
 
 export const INITIAL_STATE: ClaimState = {
@@ -373,6 +400,13 @@ export function confirmSampleAsReal(s: ClaimState): ClaimState {
 export function editForm<K extends keyof Form>(s: ClaimState, key: K, value: Form[K]): ClaimState {
   let next = s;
   const form: Form = { ...next.form, [key]: value };
+  // a different disruption asks different eligibility statements under the same keys, so never carry ticks over
+  if (key === "disruption" && value !== next.form.disruption) {
+    next = { ...next, eligibility: { ...(next.mode === "sample" ? DEFAULT_ELIGIBILITY : UNCONFIRMED_ELIGIBILITY) } };
+  } else if (key === "choice" && value !== next.form.choice && next.mode === "personal") {
+    // refund vs "I still took the flight" swap the unused-ticket statement for its opposite: ask again
+    next = { ...next, eligibility: { ...next.eligibility, unusedPortion: false } };
+  }
   // switching to a delay: the default is that the passenger waited and took the flight
   if (key === "disruption" && value === "delay" && next.form.disruption !== "delay") form.choice = "flew";
   if (key === "disruption" && value === "cancellation" && form.choice === "flew") form.choice = "refund";

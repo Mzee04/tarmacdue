@@ -63,7 +63,7 @@ describe("v1.7 P0-1: genuine eligibility confirmation, refund split from compens
     expect(t).not.toContain("₦131,875");
   });
   it("refund already received still allows compensation", () => {
-    let s = editEligibility(INITIAL_STATE, "noRefundReceived", false);
+    let s = editEligibility(INITIAL_STATE, "refundAlreadyReceived", true);
     const st = eligibilityStatus(s.eligibility, s.form);
     expect(st.unconfirmed).toEqual([]); // not a blocker
     expect(st.refundAlreadyPaid).toBe(true);
@@ -71,11 +71,11 @@ describe("v1.7 P0-1: genuine eligibility confirmation, refund split from compens
     expect(keys(r)).toEqual(["compensation"]);
     expect(total(r)).toBe(2_637_500);
     expect(claimOutcome(r)).toBe("monetary");
-    s = editEligibility(s, "noRefundReceived", true);
+    s = editEligibility(s, "refundAlreadyReceived", false);
     expect(eligibilityStatus(s.eligibility, s.form).refundAlreadyPaid).toBe(false);
   });
   it("compensation already received still allows the refund", () => {
-    const s = editEligibility(INITIAL_STATE, "noCompensationReceived", false);
+    const s = editEligibility(INITIAL_STATE, "compensationAlreadyReceived", true);
     const st = eligibilityStatus(s.eligibility, s.form);
     expect(st.compensationAlreadyPaid).toBe(true);
     const r = ok({ ...SAMPLE_INPUT, compensationAlreadyPaid: true });
@@ -85,20 +85,20 @@ describe("v1.7 P0-1: genuine eligibility confirmation, refund split from compens
   it("questions are tailored: baggage has no unused-ticket or compensation question", () => {
     const bag = eligibilityQuestions({ disruption: "bag", scope: "domestic", choice: "refund" }).map((q) => q.key);
     expect(bag).not.toContain("unusedPortion");
-    expect(bag).not.toContain("noCompensationReceived");
-    expect(bag).toContain("noRefundReceived");
+    expect(bag).not.toContain("compensationAlreadyReceived");
+    expect(bag).toContain("refundAlreadyReceived");
     const cancel = eligibilityQuestions({ disruption: "cancellation", scope: "domestic", choice: "refund" }).map((q) => q.key);
     expect(cancel).toContain("unusedPortion");
-    expect(cancel).toContain("noRefundReceived");
-    expect(cancel).toContain("noCompensationReceived");
+    expect(cancel).toContain("refundAlreadyReceived");
+    expect(cancel).toContain("compensationAlreadyReceived");
     const cancelReroute = eligibilityQuestions({ disruption: "cancellation", scope: "domestic", choice: "reroute" }).map((q) => q.key);
-    expect(cancelReroute).not.toContain("noRefundReceived");
+    expect(cancelReroute).not.toContain("refundAlreadyReceived");
     expect(cancelReroute).not.toContain("unusedPortion");
     const delayFlew = eligibilityQuestions({ disruption: "delay", scope: "domestic", choice: "flew" });
-    expect(delayFlew.map((q) => q.key)).not.toContain("noRefundReceived");
+    expect(delayFlew.map((q) => q.key)).not.toContain("refundAlreadyReceived");
     expect(delayFlew.find((q) => q.key === "unusedPortion")!.label).toMatch(/used this ticket on the delayed flight/);
     const delayRefund = eligibilityQuestions({ disruption: "delay", scope: "domestic", choice: "refund" }).map((q) => q.key);
-    expect(delayRefund).toContain("noRefundReceived");
+    expect(delayRefund).toContain("refundAlreadyReceived");
   });
   it("baggage: payment already received removes the delayed-bag payment", () => {
     const r = ok({ ...SAMPLE_INPUT, disruption: "bag", fare: "", bagLateMinutes: 3 * H, refundAlreadyPaid: true });

@@ -16,6 +16,7 @@ import {
   eligibilityQuestions,
   eligibilityStatus,
   evidenceItems,
+  eligibilityStepNumber,
   fireSample,
   needsInput,
   rerouteTiming,
@@ -24,7 +25,20 @@ import {
   confirmSampleAsReal,
   useOwnFlight,
 } from "@/lib/claimForm";
-import { buildClaimPacket, buildLetters, isISODate, longDate, NCAA_DRAFT_LABEL, noCashOwed } from "@/lib/letters";
+import {
+  buildClaimPacket,
+  buildLetters,
+  editLetter,
+  isISODate,
+  isLetterEdited,
+  type LetterEdits,
+  type LetterKey,
+  longDate,
+  NCAA_DRAFT_LABEL,
+  NO_LETTER_EDITS,
+  noCashOwed,
+  shownLetter,
+} from "@/lib/letters";
 import { type Currency, formatMoney } from "@/lib/money";
 import { type Cause, type Choice, type ClaimOutcome, type ClaimResult, claimOutcome, computeClaim, type Disruption, GAZETTE_DELAY_NOTE, type Scope } from "@/lib/rules";
 
@@ -63,7 +77,7 @@ export default function TarmacDue() {
   const [copied, setCopied] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<Record<string, boolean>>({});
   // editable letter previews: null = show the generated text
-  const [edits, setEdits] = useState<{ airline: string | null; ncaa: string | null }>({ airline: null, ncaa: null });
+  const [edits, setEdits] = useState<LetterEdits>(NO_LETTER_EDITS);
   const [cardVisible, setCardVisible] = useState(true);
   const formRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -126,8 +140,9 @@ export default function TarmacDue() {
       bagFee: form.bagFee,
       refundAlreadyPaid: elig.refundAlreadyPaid,
       compensationAlreadyPaid: elig.compensationAlreadyPaid,
+      bagFeeAlreadyPaid: elig.bagFeeAlreadyPaid,
     });
-  }, [form, badTimes, timeErrors, elig.refundAlreadyPaid, elig.compensationAlreadyPaid]);
+  }, [form, badTimes, timeErrors, elig.refundAlreadyPaid, elig.compensationAlreadyPaid, elig.bagFeeAlreadyPaid]);
 
   const issues = elig.unconfirmed;
   const eligible = issues.length === 0;
@@ -139,11 +154,14 @@ export default function TarmacDue() {
       result,
       { ...details, today },
       { contacted: escalation.contacted, contactDate: escalation.contactDate, airlineReply: escalation.airlineReply || undefined },
+      { sample: mode === "sample" },
     );
-  }, [result, details, today, escalation, outcome]);
+  }, [result, details, today, escalation, outcome, mode]);
 
-  const airlineText = letters ? (edits.airline ?? letters.airline) : "";
-  const ncaaText = letters ? (edits.ncaa ?? letters.ncaa) : "";
+  // an edit only applies while the generated letter is exactly the one it was made on
+  const airlineText = letters ? shownLetter(edits, "airline", letters.airline) : "";
+  const ncaaText = letters ? shownLetter(edits, "ncaa", letters.ncaa) : "";
+  const clearEdits = () => setEdits(NO_LETTER_EDITS);
 
   // field-level errors, shown right under the input that caused them
   const fieldErrors = useMemo(() => {
@@ -175,21 +193,24 @@ export default function TarmacDue() {
   function fire() {
     pendingScroll.current = true;
     setS(fireSample());
+    clearEdits();
   }
 
   function ownFlight() {
     setS((cur) => useOwnFlight(cur));
+    clearEdits();
     setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
   function reset() {
     setS(startOver());
     setEvidence({});
-    setEdits({ airline: null, ncaa: null });
+    clearEdits();
   }
 
   function confirmReal() {
     setS((cur) => confirmSampleAsReal(cur));
+    clearEdits();
   }
 
   async function copy(text: string, which: string) {
@@ -517,7 +538,7 @@ export default function TarmacDue() {
             <p className="mb-3 text-sm text-gray-400">
               {isSample
                 ? "The sample is pre-confirmed. On your own flight you tick each statement that is true for you."
-                : "Tick each statement that is true for you. Nothing is assumed."}
+                : "Tick each statement that is true for you. Nothing is assumed. Only tick an “already received” box if that payment really reached you; leave it unticked otherwise."}
             </p>
             <ul className="space-y-2">
               {questions.map((q) => (
@@ -603,8 +624,9 @@ export default function TarmacDue() {
               outcome={outcome}
               airlineText={airlineText}
               ncaaText={ncaaText}
-              edits={edits}
-              setEdit={(k, v) => setEdits((cur) => ({ ...cur, [k]: v }))}
+              edited={{ airline: !!letters && isLetterEdited(edits, "airline", letters.airline), ncaa: !!letters && isLetterEdited(edits, "ncaa", letters.ncaa) }}
+              setEdit={(k, v) => (v === null || !letters ? setEdits((cur) => ({ ...cur, [k]: null })) : setEdits((cur) => editLetter(cur, k, v, letters[k])))}
+              eligibilityStep={eligibilityStepNumber(form.disruption)}
               downloadPacket={() =>
                 letters &&
                 result.ok &&
@@ -946,8 +968,9 @@ function LettersPanel({
   outcome,
   airlineText,
   ncaaText,
-  edits,
+  edited: editedByTab,
   setEdit,
+  eligibilityStep,
   downloadPacket,
   result,
   waiting,
@@ -966,8 +989,9 @@ function LettersPanel({
   outcome: ClaimOutcome | null;
   airlineText: string;
   ncaaText: string;
-  edits: { airline: string | null; ncaa: string | null };
+  edited: Record<LetterKey, boolean>;
   setEdit: (k: "airline" | "ncaa", v: string | null) => void;
+  eligibilityStep: number;
   downloadPacket: () => void;
   result: ReturnType<typeof computeClaim>;
   waiting: boolean;
@@ -988,7 +1012,7 @@ function LettersPanel({
   if (!eligible)
     return (
       <p className="text-sm text-gray-300" data-testid="letters-eligibility">
-        Confirm the eligibility statements in step 3 to see your estimate and letters.
+        Confirm the eligibility statements in step {eligibilityStep} to see your estimate and letters.
       </p>
     );
   if (!letters || outcome === "none") {
@@ -1002,7 +1026,7 @@ function LettersPanel({
   }
   const nonMonetary = outcome === "non-monetary";
   const currentLetter = letterTab === "airline" ? airlineText : ncaaText;
-  const edited = edits[letterTab] !== null;
+  const edited = editedByTab[letterTab];
   const replyBy = longDate(letters.responseDate);
   return (
     <>

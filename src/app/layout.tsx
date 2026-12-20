@@ -17,11 +17,21 @@ export const metadata: Metadata = {
     title,
     description,
     locale: "en_NG",
+    images: [
+      {
+        url: "https://tarmacdue.vercel.app/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "TarmacDue claim pass: LOS to ABV, estimated eligible claim ₦131,875 under NCAR 2023 Part 19",
+        type: "image/png",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title,
     description,
+    images: ["https://tarmacdue.vercel.app/og-image.png"],
   },
 };
 

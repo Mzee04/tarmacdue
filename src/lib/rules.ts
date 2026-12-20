@@ -51,6 +51,8 @@ export interface ClaimInput {
   refundAlreadyPaid?: boolean;
   /** eligibility: the passenger already received Part 19 compensation, so it is not claimed again */
   compensationAlreadyPaid?: boolean;
+  /** eligibility (baggage): the passenger already received the checked-bag fee refund, so it is not claimed again (separate from the first-needs payment) */
+  bagFeeAlreadyPaid?: boolean;
 }
 
 export interface MoneyLine {
@@ -404,14 +406,21 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     return { ok: false, errors: ["Pick cancellation, delay or delayed bag."] };
   }
 
-  const isRefundLine = (l: MoneyLine) => l.key === "refund" || l.key === "first-needs" || l.key === "bag-fee";
+  const isRefundLine = (l: MoneyLine) => l.key === "refund" || l.key === "first-needs";
+  const isFeeLine = (l: MoneyLine) => l.key === "bag-fee";
+  const feeAlready = input.disruption === "bag" && !!input.bagFeeAlreadyPaid;
+  if (feeAlready) {
+    const before = lines.length;
+    for (let k = lines.length - 1; k >= 0; k--) if (isFeeLine(lines[k])) lines.splice(k, 1);
+    if (lines.length !== before) notes.push("You said you already received your checked-bag fee refund, so it isn't claimed again.");
+  }
   if (input.refundAlreadyPaid) {
     const before = lines.length;
     for (let k = lines.length - 1; k >= 0; k--) if (isRefundLine(lines[k])) lines.splice(k, 1);
     if (lines.length !== before) {
       notes.push(
         input.disruption === "bag"
-          ? "You said you already received the delayed-bag payment, so it isn't claimed again."
+          ? "You said you already received the delayed-bag first-needs payment, so it isn't claimed again. The checked-bag fee refund is separate."
           : "You said you already received the refund, so it isn't claimed again. Compensation is separate and can still be claimed.",
       );
       if (!lines.some(isRefundLine)) deadline = null;

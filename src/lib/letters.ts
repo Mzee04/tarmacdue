@@ -150,7 +150,9 @@ function totalText(r: ClaimResult): string {
 
 const tidy = (lines: string[]) => lines.filter((line, idx, arr) => !(line === "" && arr[idx - 1] === "")).join("\n");
 
-export function buildLetters(r: ClaimResult, d: LetterDetails, e: Escalation = { contacted: false }): Letters {
+export const SAMPLE_LETTER_BANNER = "[SAMPLE LETTER — DEMO ONLY · DO NOT SEND]";
+
+export function buildLetters(r: ClaimResult, d: LetterDetails, e: Escalation = { contacted: false }, opts: { sample?: boolean } = {}): Letters {
   const name = or(d.passengerName, "[Your full name]");
   const airline = or(d.airline, "[Airline]");
   const flight = or(d.flightNumber, "[Flight number]");
@@ -284,7 +286,9 @@ export function buildLetters(r: ClaimResult, d: LetterDetails, e: Escalation = {
     "[Your contact address]",
   ]);
 
-  return { airline: airlineLetter, ncaa: ncaaLetter, responseDate, escalationDate: responseDate, ncaaDraft, ncaaDraftReasons: draftReasons, outcome };
+  // sample mode: the letter text itself says SAMPLE, so a copied demo letter can never be mistaken for a real one
+  const mark = (t: string) => (opts.sample ? SAMPLE_LETTER_BANNER + "\n\n" + t : t);
+  return { airline: mark(airlineLetter), ncaa: mark(ncaaLetter), responseDate, escalationDate: responseDate, ncaaDraft, ncaaDraftReasons: draftReasons, outcome };
 }
 
 export interface PacketInput {
@@ -326,4 +330,33 @@ export function buildClaimPacket(p: PacketInput): string {
     p.ncaa,
     "",
   ].join("\n");
+}
+
+/**
+ * Editable letter previews. An edit is tied to the exact generated text it was
+ * made on: as soon as the generated letter changes (new inputs, mode switch,
+ * different details), the edit no longer applies and the fresh generated text
+ * is shown, so a stale edit can never stick to a different claim.
+ */
+export type LetterKey = "airline" | "ncaa";
+export interface LetterEdit {
+  text: string;
+  /** the generated text this edit replaced */
+  base: string;
+}
+export type LetterEdits = Record<LetterKey, LetterEdit | null>;
+export const NO_LETTER_EDITS: LetterEdits = { airline: null, ncaa: null };
+
+export function editLetter(edits: LetterEdits, key: LetterKey, text: string, generated: string): LetterEdits {
+  return { ...edits, [key]: { text, base: generated } };
+}
+
+export function shownLetter(edits: LetterEdits, key: LetterKey, generated: string): string {
+  const e = edits[key];
+  return e && e.base === generated ? e.text : generated;
+}
+
+export function isLetterEdited(edits: LetterEdits, key: LetterKey, generated: string): boolean {
+  const e = edits[key];
+  return !!e && e.base === generated;
 }

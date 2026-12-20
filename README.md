@@ -8,7 +8,7 @@ Built for **Zura Hack: Beta Edition** (Fintech & payments) by **Toyyib Olamileka
 
 - No accounts, no API keys, no live flight data. Everything runs in the browser; nothing you type leaves it.
 - Every naira is integer kobo. `₦131,875 = ₦105,500 fare + ₦26,375 (25%)`, exactly.
-- 196 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
+- 219 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
 
 ## Try it in 10 seconds
 
@@ -19,7 +19,7 @@ Press **Fire it for me**. The sample is a Lagos to Abuja ticket (₦105,500) can
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # vitest: 196 tests
+npm test           # vitest: 219 tests
 npm run typecheck  # tsc --noEmit
 npm run build      # next build
 ```
@@ -63,7 +63,7 @@ src/lib/sample.ts    the "Fire it for me" sample
 src/lib/claimForm.ts sample vs personal-flight state, eligibility questions, evidence checklist
 src/lib/airports.ts  real IATA codes for Nigerian and common international airports
 src/components/TarmacDue.tsx   the page: cause question, inputs, boarding-pass card, letters
-tests/               196 vitest tests
+tests/               219 vitest tests
 ```
 
 `computeClaim` is a pure function, so the judge demo and the tests run the same code.
@@ -92,3 +92,13 @@ MIT © 2026 Toyyib Olamilekan
 - Domestic cancellation with an offered flight whose arrival time is unknown shows compensation as uncertain, with the full and halved amounts.
 - `$1000` is rejected when NGN is selected (and `₦` when USD is selected). Negative, fractional or out-of-range durations are rejected.
 - Letters can be edited before copying or downloading, and "Download claim packet (.txt)" bundles the summary, evidence checklist progress and both letters. The cause question is hidden for baggage and unsupported international delays.
+
+## v1.8 changes
+
+- Edited letters never stick to a different claim: an edit applies only while the generated letter is exactly the one it was made on, and "Fire it for me", "Use my own flight", "Switch to blank personal claim", "Use these values as my real flight" and "Start over" clear edits.
+- The "already received" eligibility boxes are positive opt-ins ("I already received a refund for this ticket (tick only if true)"). Unticked means not received, so ticking only the required boxes gives the full estimate (₦50,000 domestic cancellation, 3 h notice: ₦62,500).
+- For a delayed bag, "already received the first-needs payment" and "already received my checked-bag fee refund" are separate ticks.
+- In a personal claim, changing the disruption type resets the eligibility ticks, and switching between refund and "I still took the flight" re-asks the unused-ticket statement.
+- The "confirm eligibility" message names the real step (step 3 for cancellations, step 2 for delays and bags). The coverage box reads "This flight was within, from, or into Nigeria".
+- Sample letters start with "[SAMPLE LETTER — DEMO ONLY · DO NOT SEND]".
+- Link previews use a 1200×630 image (public/og-image.png, source docs/og-image.html) with a large Twitter/X card.
