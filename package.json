@@ -1,0 +1,33 @@
+{
+  "name": "tarmacdue",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nigerian flight cancellation, delay and delayed-bag claims under NCAA NCAR 2023 Part 19, with the math shown and the letters written.",
+  "license": "MIT",
+  "author": "Toyyib Olamilekan",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}
