@@ -11,7 +11,7 @@
 
 ## Execution (25%)
 
-- Rules engine is a pure function with **160 vitest tests** on every threshold: 23 h 59 min vs 24 h, 2 h / 3 h / 3 h 01 domestic delays, and no cash compensation for long delays, 7 days and the 3-to-7-day re-routing cases, 50% re-routing cut, extraordinary-cause override, domestic vs international, dollar fares, delayed bag and bag-fee refund, bad, zero and negative input.
+- Rules engine is a pure function with **196 vitest tests** on every threshold: 23 h 59 min vs 24 h, 2 h / 3 h / 3 h 01 domestic delays, and no automatic cash compensation calculated for long domestic delays (with the NCAA version discrepancy noted), 7 days and the 3-to-7-day re-routing cases, 50% re-routing cut, extraordinary-cause override, domestic vs international, dollar fares, delayed bag and bag-fee refund, bad, zero and negative input.
 - All money is integer kobo or cents. No floats touch a naira.
 - `npm test`, `tsc --noEmit` and `next build` pass with no errors. Static page, no keys, no backend.
 - Every line on the card cites the Part 19 section from the NCAA's own text (see README table).

@@ -76,7 +76,7 @@ describe("letters when no cash is owed", () => {
   it("asks for a reply instead of payment", () => {
     const x = computeClaim({ ...SAMPLE_INPUT, disruption: "delay", delayMinutes: 150 }) as ClaimResult;
     const l = buildLetters(x, { today: "2026-12-20" });
-    expect(l.airline).toContain("Please reply by 3 January 2027");
+    expect(l.airline).toContain("Please confirm in writing by 3 January 2027");
     expect(l.airline).not.toContain("Please pay by");
     expect(l.airline).toContain("Refreshments");
   });

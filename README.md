@@ -8,7 +8,7 @@ Built for **Zura Hack: Beta Edition** (Fintech & payments) by **Toyyib Olamileka
 
 - No accounts, no API keys, no live flight data. Everything runs in the browser; nothing you type leaves it.
 - Every naira is integer kobo. `₦131,875 = ₦105,500 fare + ₦26,375 (25%)`, exactly.
-- 160 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
+- 196 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
 
 ## Try it in 10 seconds
 
@@ -19,7 +19,7 @@ Press **Fire it for me**. The sample is a Lagos to Abuja ticket (₦105,500) can
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # vitest: 160 tests
+npm test           # vitest: 196 tests
 npm run typecheck  # tsc --noEmit
 npm run build      # next build
 ```
@@ -58,12 +58,12 @@ The ₦10,000 / $170 delayed-bag payment is in 19.18.2.1(a) and was restated by 
 ```
 src/lib/money.ts     parse "₦105,500" → 10550000 kobo; integer percent and half; formatting
 src/lib/rules.ts     computeClaim(input) → lines, at-risk compensation, care, deadline, citations
-src/lib/letters.ts   step 1 airline claim and step 2 NCAA complaint (draft until the airline was contacted)
+src/lib/letters.ts   step 1 airline claim and step 2 NCAA complaint (draft until the airline was contacted, the contact date is valid and not in the future, and the complaint is confirmed unresolved)
 src/lib/sample.ts    the "Fire it for me" sample
 src/lib/claimForm.ts sample vs personal-flight state, eligibility questions, evidence checklist
 src/lib/airports.ts  real IATA codes for Nigerian and common international airports
 src/components/TarmacDue.tsx   the page: cause question, inputs, boarding-pass card, letters
-tests/               160 vitest tests
+tests/               196 vitest tests
 ```
 
 `computeClaim` is a pure function, so the judge demo and the tests run the same code.
@@ -72,7 +72,7 @@ tests/               160 vitest tests
 
 - **Not legal advice.** TarmacDue is a passenger-rights tool. It reads the regulation; it doesn't know your ticket's fare rules or what the airline can prove.
 - **International delays are left out.** The NCAA's published Part 19 PDF lists "19.6.2 International Flights" in its contents but prints no international-delay rules in the text. Rather than guess, TarmacDue covers delays on flights within Nigeria and says so on screen. International cancellations and delayed bags are covered.
-- **No cash compensation for domestic delays.** In the published Part 19 PDF, 19.6.1.1 has only (a) care after 2 hours, (b) refund or re-routing beyond 3 hours, and (c) hotel and transport for night delays. TarmacDue therefore shows no cash compensation for a domestic delay.
+- **Domestic delays and cash compensation.** In the September 2023 Gazette version of Part 19 hosted by the NCAA, 19.6.1.1 has only (a) care after 2 hours, (b) refund or re-routing beyond 3 hours, and (c) hotel and transport for night delays, so TarmacDue calculates no automatic cash compensation for a domestic delay. Other NCAA-published guidance differs (see docs/SOURCES.md); for delays over 6 hours the card says so and asks passengers to confirm any additional entitlement with the NCAA.
 - **Re-routing departure time.** For international cancellations TarmacDue asks how much earlier the offered flight would leave, as well as its arrival. If either is left blank, the compensation is shown as uncertain.
 - **Not modelled:** denied boarding, downgrading (19.11), lost or damaged bags beyond the first-needs payment (those follow the Civil Aviation Act, 19.18.2.1(b)), hotel rules for night delays (mentioned, not priced), and taxes or fees that may not be refundable.
 - **Delay thresholds:** "after two hours" is read as 2 h 00 min or more; "beyond three hours" as strictly over.
@@ -82,3 +82,13 @@ tests/               160 vitest tests
 ## License
 
 MIT © 2026 Toyyib Olamilekan
+
+## v1.7 changes
+
+- Personal claims start with every eligibility box unticked; the estimate and letters wait until the core statements are ticked. "Already received a refund" and "already received compensation" are separate, so a refunded passenger can still claim compensation. Questions follow the disruption (cancellation, delay, baggage).
+- Three letter outcomes: a money claim, a non-money request (re-routing or free assistance, e.g. a 2 h+ delay with care owed), or no supported entitlement (no letter).
+- Edits made on the sample keep the SAMPLE label; leaving sample mode takes "Use my own flight" or "Use these values as my real flight".
+- The NCAA letter stays a draft on a future or invalid contact date, or when the reply status is missing or "Resolved".
+- Domestic cancellation with an offered flight whose arrival time is unknown shows compensation as uncertain, with the full and halved amounts.
+- `$1000` is rejected when NGN is selected (and `₦` when USD is selected). Negative, fractional or out-of-range durations are rejected.
+- Letters can be edited before copying or downloading, and "Download claim packet (.txt)" bundles the summary, evidence checklist progress and both letters. The cause question is hidden for baggage and unsupported international delays.

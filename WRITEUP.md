@@ -17,7 +17,7 @@ One click on **Fire it for me** shows the sample: Lagos to Abuja, ₦105,500, ca
 
 ## How it's built
 
-Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 160 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
+Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 196 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
 
 ## What was hard
 

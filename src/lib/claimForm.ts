@@ -5,9 +5,11 @@
  * Two modes:
  *  - "sample": the "Fire it for me" demo (Lagos → Abuja, Adaeze Okafor, Sample Air).
  *  - "personal": the passenger's own flight, which starts blank.
- * Any edit made while the sample is showing leaves sample mode and clears every
- * sample detail the passenger didn't type, so a letter can never go to
- * "Sample Air" or be signed "Adaeze Okafor" by accident.
+ * An edit made while the sample is showing keeps the whole session in SAMPLE
+ * mode (the SAMPLE badge stays), so example values are never silently passed
+ * off as a real flight. Sample mode ends only when the passenger clicks
+ * "Use my own flight" (blank personal claim) or explicitly confirms
+ * "Use these values as my real flight" (which clears the sample identity).
  */
 import type { Currency } from "./money";
 import type { Cause, Choice, Disruption, Scope } from "./rules";
@@ -55,14 +57,17 @@ export type DetailKey = keyof Details;
 export interface EscalationState {
   contacted: boolean;
   contactDate: string;
-  airlineReply: "" | "none" | "refused" | "unresolved";
+  airlineReply: "" | "none" | "refused" | "unresolved" | "resolved";
 }
 
 export interface Eligibility {
   covered: boolean;
   confirmed: boolean;
   airlineInitiated: boolean;
-  notPaid: boolean;
+  /** ticked = "I haven't already received a refund" (baggage: the delayed-bag payment) */
+  noRefundReceived: boolean;
+  /** ticked = "I haven't already received Part 19 compensation" */
+  noCompensationReceived: boolean;
   unusedPortion: boolean;
 }
 
@@ -132,44 +137,159 @@ export const BLANK_DETAILS: Details = {
 
 export const BLANK_ESCALATION: EscalationState = { contacted: false, contactDate: "", airlineReply: "" };
 
+/** sample mode: pre-confirmed so the 1-click demo works instantly */
 export const DEFAULT_ELIGIBILITY: Eligibility = {
   covered: true,
   confirmed: true,
   airlineInitiated: true,
-  notPaid: true,
+  noRefundReceived: true,
+  noCompensationReceived: true,
   unusedPortion: true,
 };
 
-export const ELIGIBILITY_QUESTIONS: { key: EligibilityKey; label: string; why: string }[] = [
-  {
-    key: "covered",
-    label: "The flight is covered by Nigerian rules: it left Nigeria, or it flew into Nigeria from abroad",
-    why: "Part 19 applies to flights within Nigeria, flights from Nigeria, and flights into Nigeria from abroad unless you were already compensated there (19.2.1.1).",
-  },
-  {
-    key: "confirmed",
-    label: "I had a confirmed booking and, unless it was cancelled, checked in on time",
-    why: "Part 19 applies to passengers with a confirmed reservation who present themselves for check-in on time, except for cancellations (19.2.1.2).",
-  },
-  {
-    key: "airlineInitiated",
-    label: "The airline cancelled or delayed the flight (I didn't cancel my own booking)",
-    why: "Part 19's cancellation and delay rights cover disruption by the airline, not a booking you cancelled yourself.",
-  },
-  {
-    key: "notPaid",
-    label: "I haven't already received a refund or compensation for this",
-    why: "If the airline already paid the refund or compensation, there is nothing left to claim for it.",
-  },
-  {
-    key: "unusedPortion",
-    label: "The ticket price I entered is for the affected, unused part of the trip",
-    why: "A refund covers the unutilised ticket, for the part or parts of the journey not made (19.9.1.1(a)).",
-  },
-];
+/** personal mode: nothing confirmed until the passenger ticks it */
+export const UNCONFIRMED_ELIGIBILITY: Eligibility = {
+  covered: false,
+  confirmed: false,
+  airlineInitiated: false,
+  noRefundReceived: false,
+  noCompensationReceived: false,
+  unusedPortion: false,
+};
 
-export function eligibilityIssues(e: Eligibility): string[] {
-  return ELIGIBILITY_QUESTIONS.filter((q) => !e[q.key]).map((q) => q.why);
+export interface EligibilityQuestion {
+  key: EligibilityKey;
+  label: string;
+  why: string;
+  /** confirm: must be ticked before an estimate or letter. refund / compensation: unticked removes only that part. */
+  effect: "confirm" | "refund" | "compensation";
+}
+
+const Q_COVERED: EligibilityQuestion = {
+  key: "covered",
+  label: "The flight is covered by Nigerian rules: it left Nigeria, or it flew into Nigeria from abroad",
+  why: "Part 19 applies to flights within Nigeria, flights from Nigeria, and flights into Nigeria from abroad unless you were already compensated there (19.2.1.1).",
+  effect: "confirm",
+};
+const Q_UNUSED: EligibilityQuestion = {
+  key: "unusedPortion",
+  label: "The ticket price I entered is for the affected, unused part of the trip",
+  why: "A refund covers the unutilised ticket, for the part or parts of the journey not made (19.9.1.1(a)).",
+  effect: "confirm",
+};
+
+/** is a ticket refund part of this claim? (so refund-related questions apply) */
+export function refundRelevant(form: Pick<Form, "disruption" | "choice">): boolean {
+  if (form.disruption === "cancellation") return form.choice !== "reroute";
+  if (form.disruption === "delay") return form.choice === "refund";
+  return false;
+}
+
+/** eligibility questions tailored to the disruption (and, for delays, to what the passenger did) */
+export function eligibilityQuestions(form: Pick<Form, "disruption" | "scope" | "choice">): EligibilityQuestion[] {
+  if (form.disruption === "bag") {
+    return [
+      Q_COVERED,
+      {
+        key: "confirmed",
+        label: "I travelled on this flight with my bag checked in",
+        why: "The delayed-baggage rules apply to a checked bag on a flight you took (19.18.2.1).",
+        effect: "confirm",
+      },
+      {
+        key: "noRefundReceived",
+        label: "I haven't already received the delayed-bag payment for this bag",
+        why: "If the airline already paid the delayed-bag first-needs payment, there is nothing left to claim for it.",
+        effect: "refund",
+      },
+    ];
+  }
+  const refund = refundRelevant(form);
+  const out: EligibilityQuestion[] = [
+    Q_COVERED,
+    form.disruption === "cancellation"
+      ? {
+          key: "confirmed",
+          label: "I had a confirmed booking on this flight",
+          why: "Part 19 applies to passengers with a confirmed reservation (19.2.1.2).",
+          effect: "confirm",
+        }
+      : {
+          key: "confirmed",
+          label: "I had a confirmed booking and checked in on time",
+          why: "Part 19 applies to passengers with a confirmed reservation who present themselves for check-in on time, except for cancellations (19.2.1.2).",
+          effect: "confirm",
+        },
+    form.disruption === "cancellation"
+      ? {
+          key: "airlineInitiated",
+          label: "The airline cancelled the flight (I didn't cancel my own booking)",
+          why: "Part 19's cancellation rights cover disruption by the airline, not a booking you cancelled yourself.",
+          effect: "confirm",
+        }
+      : {
+          key: "airlineInitiated",
+          label: "The airline delayed the flight (I didn't miss it or change it myself)",
+          why: "Part 19's delay rights cover disruption by the airline, not a flight you missed or changed yourself.",
+          effect: "confirm",
+        },
+  ];
+  if (refund) {
+    out.push({
+      key: "noRefundReceived",
+      label: "I haven't already received a refund for this ticket",
+      why: "If the airline already refunded the ticket, the refund isn't claimed again. Compensation is separate.",
+      effect: "refund",
+    });
+  }
+  if (form.disruption === "cancellation") {
+    out.push({
+      key: "noCompensationReceived",
+      label: "I haven't already received Part 19 compensation for this cancellation",
+      why: "If the airline already paid the Part 19 compensation, it isn't claimed again. A refund is separate.",
+      effect: "compensation",
+    });
+  }
+  if (refund) out.push(Q_UNUSED);
+  if (form.disruption === "delay" && form.choice === "flew") {
+    out.push({
+      key: "unusedPortion",
+      label: "I used this ticket on the delayed flight (I didn't get a refund or rebooking instead)",
+      why: "A passenger who waited and took the delayed flight claims care, not a refund of the used ticket (19.6.1.1(b), 19.9.1.1(a)).",
+      effect: "confirm",
+    });
+  }
+  return out;
+}
+
+export interface EligibilityStatus {
+  /** core questions not yet confirmed: no estimate and no letter until they are ticked */
+  unconfirmed: string[];
+  /** the refund (baggage: delayed-bag payment) is not claimed because it was already received */
+  refundAlreadyPaid: boolean;
+  /** compensation is not claimed because it was already received */
+  compensationAlreadyPaid: boolean;
+  /** notes to show on the card */
+  notes: string[];
+}
+
+export function eligibilityStatus(e: Eligibility, form: Pick<Form, "disruption" | "scope" | "choice">): EligibilityStatus {
+  const qs = eligibilityQuestions(form);
+  const unconfirmed = qs.filter((q) => q.effect === "confirm" && !e[q.key]).map((q) => q.why);
+  const refundQ = qs.find((q) => q.effect === "refund");
+  const compQ = qs.find((q) => q.effect === "compensation");
+  const refundAlreadyPaid = !!refundQ && !e[refundQ.key];
+  const compensationAlreadyPaid = !!compQ && !e[compQ.key];
+  const notes: string[] = [];
+  if (refundAlreadyPaid)
+    notes.push(
+      form.disruption === "bag"
+        ? "Delayed-bag payment already received (or not confirmed as not received): it isn't claimed."
+        : "Refund already received (or not confirmed as not received): the refund isn't claimed. Compensation can still be claimed.",
+    );
+  if (compensationAlreadyPaid)
+    notes.push("Compensation already received (or not confirmed as not received): compensation isn't claimed. A refund can still be claimed.");
+  return { unconfirmed, refundAlreadyPaid, compensationAlreadyPaid, notes };
 }
 
 export const INITIAL_STATE: ClaimState = {
@@ -208,11 +328,6 @@ export function hasSampleIdentity(details: Details): boolean {
   return DETAIL_KEYS.some((k) => (details[k] ?? "") !== "" && (details[k] ?? "") === SAMPLE_DETAIL_VALUES[k]);
 }
 
-function leaveSample(s: ClaimState, keep?: DetailKey): ClaimState {
-  if (s.mode !== "sample") return s;
-  return { ...s, mode: "personal", details: stripSampleDetails(s.details, keep) };
-}
-
 /** "Fire it for me": load the sample */
 export function fireSample(): ClaimState {
   return { ...INITIAL_STATE, fired: true };
@@ -232,13 +347,31 @@ export function useOwnFlight(s: ClaimState): ClaimState {
     form: { ...BLANK_FORM },
     details: { ...BLANK_DETAILS },
     escalation: { ...BLANK_ESCALATION },
-    eligibility: { ...DEFAULT_ELIGIBILITY },
+    eligibility: { ...UNCONFIRMED_ELIGIBILITY },
   };
 }
 
-/** edit a calculation field */
+/**
+ * "Use these values as my real flight": leave sample mode but keep the values
+ * on screen. The sample identity (Adaeze Okafor, Sample Air, XX 123, ABC123) is
+ * cleared so a real letter is never signed or addressed with demo names, and
+ * eligibility starts unconfirmed like any personal claim.
+ */
+export function confirmSampleAsReal(s: ClaimState): ClaimState {
+  if (s.mode !== "sample") return s;
+  return {
+    ...s,
+    mode: "personal",
+    fired: true,
+    details: stripSampleDetails(s.details),
+    escalation: { ...BLANK_ESCALATION },
+    eligibility: { ...UNCONFIRMED_ELIGIBILITY },
+  };
+}
+
+/** edit a calculation field (in sample mode the session stays SAMPLE) */
 export function editForm<K extends keyof Form>(s: ClaimState, key: K, value: Form[K]): ClaimState {
-  let next = leaveSample(s);
+  let next = s;
   const form: Form = { ...next.form, [key]: value };
   // switching to a delay: the default is that the passenger waited and took the flight
   if (key === "disruption" && value === "delay" && next.form.disruption !== "delay") form.choice = "flew";
@@ -253,9 +386,9 @@ export function editCause(s: ClaimState, cause: Cause): ClaimState {
   return { ...s, fired: true, form: { ...s.form, cause } };
 }
 
-/** edit a letter detail */
+/** edit a letter detail (in sample mode the session stays SAMPLE) */
 export function editDetail(s: ClaimState, key: DetailKey, value: string): ClaimState {
-  const next = leaveSample(s, key);
+  const next = s;
   return { ...next, details: { ...next.details, [key]: value } };
 }
 
@@ -267,13 +400,53 @@ export function editEligibility(s: ClaimState, key: EligibilityKey, value: boole
   return { ...s, eligibility: { ...s.eligibility, [key]: value } };
 }
 
-/** hours + minutes boxes → whole minutes; NaN if not a number */
+export type DurationParse = { ok: true; minutes: number } | { ok: false; error: string };
+
+/**
+ * hours + minutes boxes -> whole minutes, validated independently:
+ *  - each box is a whole number (no "1.5" minutes, no rounding)
+ *  - no negative magnitudes ("-2" hours is rejected before any earlier/later direction)
+ *  - minutes must be 0-59 when hours are also filled in
+ */
+export function parseDuration(h: string, m: string, label: string, hoursOnly = false): DurationParse {
+  const ht = h.trim();
+  const mt = hoursOnly ? "" : m.trim();
+  const whole = /^\d+$/;
+  if (ht.startsWith("-") || mt.startsWith("-")) return { ok: false, error: label + " can't be negative." };
+  if (ht !== "" && !whole.test(ht)) return { ok: false, error: label + ": hours must be a whole number, like 2." };
+  if (mt !== "" && !whole.test(mt)) return { ok: false, error: label + ": minutes must be a whole number, like 30." };
+  const hh = ht === "" ? 0 : Number(ht);
+  const mm = mt === "" ? 0 : Number(mt);
+  if (!Number.isSafeInteger(hh) || !Number.isSafeInteger(mm)) return { ok: false, error: label + " looks too large." };
+  if (ht !== "" && mm > 59) return { ok: false, error: label + ": minutes must be 0-59 when hours are filled in." };
+  const total = hh * 60 + mm;
+  if (total > 365 * 24 * 60) return { ok: false, error: label + " looks too large." };
+  return { ok: true, minutes: total };
+}
+
+/** hours + minutes boxes -> whole minutes; NaN if invalid (never negative, never rounded) */
 export function toMinutes(h: string, m: string): number {
-  const hh = h.trim() === "" ? 0 : Number(h);
-  const mm = m.trim() === "" ? 0 : Number(m);
-  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return Number.NaN;
-  if (hh < 0 || mm < 0) return -1;
-  return Math.round(hh * 60 + mm); // "2.5" hours → 150 minutes
+  const r = parseDuration(h, m, "Time");
+  return r.ok ? r.minutes : Number.NaN;
+}
+
+/** duration errors for every time field in use, keyed like the form's field errors */
+export function durationErrors(form: Form): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const check = (key: string, h: string, m: string, label: string, hoursOnly = false) => {
+    const r = parseDuration(h, m, label, hoursOnly);
+    if (!r.ok) out[key] = [r.error];
+  };
+  if (form.disruption === "cancellation") {
+    check("notice", form.noticeH, form.noticeM, "Notice time");
+    if (form.rerouteOffered) {
+      if (form.rerouteArrival !== "") check("arrival", form.rerouteH, form.rerouteM, "New flight's arrival difference");
+      if (form.scope === "international") check("early", form.rerouteEarlyH, form.rerouteEarlyM, "New flight's earlier departure");
+    }
+  }
+  if (form.disruption === "delay" && !(form.scope === "international")) check("delay", form.delayH, form.delayM, "Delay");
+  if (form.disruption === "bag") check("bag", form.bagH, "", "Bag delay", true);
+  return out;
 }
 
 export const blank = (h: string, m: string) => h.trim() === "" && m.trim() === "";

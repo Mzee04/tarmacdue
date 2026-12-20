@@ -9,7 +9,7 @@ import {
   editDetail,
   editEligibility,
   editForm,
-  eligibilityIssues,
+  eligibilityStatus,
   evidenceItems,
   fireSample,
   hasSampleIdentity,
@@ -52,20 +52,17 @@ describe("1. sample vs personal flight", () => {
     expect(hasSampleIdentity(s.details)).toBe(false);
     expect(needsInput(s.form)).toBe(true); // no fabricated amount until details are typed
   });
-  it("editing the sample fare clears Adaeze Okafor and Sample Air and drops the SAMPLE badge", () => {
+  it("editing the sample fare keeps the session in SAMPLE mode (v1.7: no silent switch to personal)", () => {
     const s = editForm(fireSample(), "fare", "48000");
-    expect(s.mode).toBe("personal");
-    expect(s.details.passengerName).toBe("");
-    expect(s.details.airline).toBe("");
-    expect(s.details.bookingRef).toBe("");
-    expect(s.details.flightNumber).toBe("");
-    expect(hasSampleIdentity(s.details)).toBe(false);
+    expect(s.mode).toBe("sample");
+    expect(s.details.airline).toBe("Sample Air");
+    expect(hasSampleIdentity(s.details)).toBe(true);
   });
-  it("editing one detail keeps what the passenger typed and clears the other sample details", () => {
+  it("editing one detail keeps what the passenger typed and stays SAMPLE (v1.7)", () => {
     const s = editDetail(fireSample(), "passengerName", "Bola Ade");
     expect(s.details.passengerName).toBe("Bola Ade");
-    expect(s.details.airline).toBe("");
-    expect(s.mode).toBe("personal");
+    expect(s.details.airline).toBe("Sample Air");
+    expect(s.mode).toBe("sample");
   });
   it("the cause buttons under the card keep the sample as the sample", () => {
     const s = editCause(fireSample(), "extraordinary");
@@ -200,13 +197,14 @@ describe("5. international cancellation: departure AND arrival of the offered fl
 });
 
 describe("6. eligibility check", () => {
-  it("defaults to all eligible", () => {
-    expect(eligibilityIssues(INITIAL_STATE.eligibility)).toEqual([]);
+  const unconfirmed = (s: typeof INITIAL_STATE) => eligibilityStatus(s.eligibility, s.form).unconfirmed;
+  it("the sample defaults to all eligible", () => {
+    expect(unconfirmed(INITIAL_STATE)).toEqual([]);
   });
-  it("each unticked answer explains why Part 19 may not apply", () => {
+  it("each unticked core answer explains why Part 19 may not apply", () => {
     const s = editEligibility(INITIAL_STATE, "confirmed", false);
-    expect(eligibilityIssues(s.eligibility)).toHaveLength(1);
-    expect(eligibilityIssues(s.eligibility)[0]).toContain("19.2.1.2");
+    expect(unconfirmed(s)).toHaveLength(1);
+    expect(unconfirmed(s)[0]).toContain("19.2.1.2");
   });
   it("the card says eligibility may not apply", () => {
     const t = text(
@@ -214,8 +212,10 @@ describe("6. eligibility check", () => {
         createElement(ClaimCard, { result: computeClaim(SAMPLE_INPUT), details: SAMPLE_DETAILS, today: "2026-12-20", isSample: false, eligibilityIssues: ["x reason"] }),
       ),
     );
-    expect(t).toContain("Part 19 cash eligibility may not apply.");
-    expect(t).toContain("Estimate, eligibility unconfirmed");
+    // v1.7: unconfirmed eligibility withholds the estimate entirely
+    expect(t).toContain("Confirm eligibility");
+    expect(t).toContain("Tick the eligibility statements");
+    expect(t).not.toContain("₦131,875");
   });
   it("the card uses 'Estimated eligible claim' with the caveat", () => {
     const t = text(renderToStaticMarkup(createElement(ClaimCard, { result: computeClaim(SAMPLE_INPUT), details: SAMPLE_DETAILS, today: "2026-12-20", isSample: true })));

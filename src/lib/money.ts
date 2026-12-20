@@ -14,7 +14,9 @@ export type ParseResult = { ok: true; minor: number } | { ok: false; error: stri
  * thousands separators in groups of three. "₦$1,05,500", "1,05,500",
  * "105,50" and "10,5500" are rejected instead of being silently rewritten.
  */
-export function parseMajor(raw: string | number, label = "Amount"): ParseResult {
+export const CURRENCY_MISMATCH = "Currency symbol doesn't match selected currency";
+
+export function parseMajor(raw: string | number, label = "Amount", currency?: Currency): ParseResult {
   if (typeof raw === "number") {
     if (!Number.isFinite(raw)) return { ok: false, error: `${label} must be a number.` };
     raw = String(raw);
@@ -31,8 +33,17 @@ export function parseMajor(raw: string | number, label = "Amount"): ParseResult 
 
   // one optional leading currency sign or code
   const lead = /^(₦|\$|NGN|USD)/i.exec(text);
-  if (lead) text = text.slice(lead[1].length);
+  if (lead) {
+    const token = lead[1].toUpperCase();
+    const tokenCurrency: Currency = token === "₦" || token === "NGN" ? "NGN" : "USD";
+    if (currency && tokenCurrency !== currency) return { ok: false, error: `${label}: ${CURRENCY_MISMATCH}.` };
+    text = text.slice(lead[1].length);
+  }
   if (/[₦$]|NGN|USD/i.test(text)) {
+    if (currency) {
+      const other = currency === "NGN" ? /\$|USD/i : /₦|NGN/i;
+      if (other.test(text)) return { ok: false, error: `${label}: ${CURRENCY_MISMATCH}.` };
+    }
     return { ok: false, error: `${label} has more than one currency sign. Use one, like ₦105,500.` };
   }
   if (text === "") return { ok: false, error: `${label} is empty.` };

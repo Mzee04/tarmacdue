@@ -47,6 +47,10 @@ export interface ClaimInput {
   bagLateMinutes?: number;
   /** bag: checked-baggage fee you paid, as typed, in the fare currency (optional) */
   bagFee?: string | number;
+  /** eligibility: the passenger already received the refund (or delayed-bag payment), so it is not claimed again */
+  refundAlreadyPaid?: boolean;
+  /** eligibility: the passenger already received Part 19 compensation, so it is not claimed again */
+  compensationAlreadyPaid?: boolean;
 }
 
 export interface MoneyLine {
@@ -83,6 +87,8 @@ export interface ClaimResult {
   uncertain: boolean;
   /** one line on what the cause answer does to this claim */
   causeNote: string;
+  /** domestic cancellation, new flight offered, arrival time unknown: the compensation range (full, or halved under 19.8.1.2) */
+  compRange?: { full: number; reduced: number; currency: Currency; text: string };
   notes: string[];
   citations: string[];
 }
@@ -108,6 +114,10 @@ export const RULES = {
 } as const;
 
 export const SOURCE = "NCAR 2023 Part 19";
+
+/** shown for domestic delays over 6 hours; see docs/SOURCES.md for the two NCAA-published versions */
+export const GAZETTE_DELAY_NOTE =
+  "No automatic cash compensation has been calculated under the September 2023 Gazette version used by TarmacDue. Other NCAA-published guidance differs; confirm any additional entitlement with the NCAA.";
 
 function fmtPct(fareText: string, pct: number) {
   return `${fareText} × ${pct}%`;
@@ -193,7 +203,7 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
   let fareMinor = 0;
   const needsFare = input.disruption !== "bag";
   if (needsFare) {
-    const parsed = parseMajor(input.fare ?? "", "Fare");
+    const parsed = parseMajor(input.fare ?? "", "Fare", input.currency);
     if (!parsed.ok) errors.push(parsed.error);
     else fareMinor = parsed.minor;
   }
@@ -274,6 +284,12 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
           " The flight offered doesn't meet both timing conditions (departure and arrival) that would remove compensation (19.7.1.1(d)(2)/(3)).";
       }
     }
+    if (domestic && rerouteOffered && lateUnknown && compOwed) {
+      uncertain = true;
+      notes.push(
+        "The airline offered you another flight, but its arrival time isn't known. If it lands within 1 hour of your original arrival, the airline may halve the compensation (19.8.1.2), so the compensation below is uncertain until you add the arrival time.",
+      );
+    }
     if (!domestic && timingUnknown && notice < RULES.internationalNoticeMinutes) {
       compOwed = true;
       uncertain = true;
@@ -336,18 +352,19 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
       else if (delay <= 3 * H) notes.push("The refund option starts beyond 3 hours (19.6.1.1(b)).");
       if (delay >= 2 * H)
         notes.push(
-          "Part 19 gives no cash compensation for a domestic delay: it gives care, and beyond 3 hours a refund or a new flight if you choose not to travel (19.6.1.1).",
+          "The September 2023 Gazette version of Part 19 used by TarmacDue gives care for a domestic delay, and beyond 3 hours a refund or a new flight if you choose not to travel (19.6.1.1).",
         );
+      if (delay > 6 * H) notes.push(GAZETTE_DELAY_NOTE);
       if (delay >= 2 * H) notes.push("Delayed between 10 PM and 4 AM, or the airport closed? You're also owed a hotel and transport (19.6.1.1(c)).");
       causeNote =
-        "The cause doesn't change a domestic delay: Part 19 gives care, and beyond 3 hours a refund or a new flight if you choose not to travel, whatever the cause (19.6.1.1).";
+        "The cause doesn't change a domestic delay in this calculator: the September 2023 Gazette version used by TarmacDue gives care, and beyond 3 hours a refund or a new flight if you choose not to travel, whatever the cause (19.6.1.1).";
     }
   } else if (input.disruption === "bag") {
     const late = asMinutes(input.bagLateMinutes, "Bag delay", errors);
     let feeMinor = 0;
     const feeRaw = input.bagFee;
     if (feeRaw !== undefined && feeRaw !== null && String(feeRaw).trim() !== "") {
-      const parsed = parseMajor(feeRaw, "Bag fee");
+      const parsed = parseMajor(feeRaw, "Bag fee", input.currency);
       if (!parsed.ok) errors.push(parsed.error);
       else feeMinor = parsed.minor;
     }
@@ -387,6 +404,45 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     return { ok: false, errors: ["Pick cancellation, delay or delayed bag."] };
   }
 
+  const isRefundLine = (l: MoneyLine) => l.key === "refund" || l.key === "first-needs" || l.key === "bag-fee";
+  if (input.refundAlreadyPaid) {
+    const before = lines.length;
+    for (let k = lines.length - 1; k >= 0; k--) if (isRefundLine(lines[k])) lines.splice(k, 1);
+    if (lines.length !== before) {
+      notes.push(
+        input.disruption === "bag"
+          ? "You said you already received the delayed-bag payment, so it isn't claimed again."
+          : "You said you already received the refund, so it isn't claimed again. Compensation is separate and can still be claimed.",
+      );
+      if (!lines.some(isRefundLine)) deadline = null;
+    }
+  }
+  if (input.compensationAlreadyPaid) {
+    const had = [...lines, ...atRisk, ...conditional].some((l) => l.key === "compensation");
+    for (const arr of [lines, atRisk, conditional]) for (let k = arr.length - 1; k >= 0; k--) if (arr[k].key === "compensation") arr.splice(k, 1);
+    if (had) {
+      notes.push("You said you already received Part 19 compensation, so it isn't claimed again. A refund you haven't received can still be claimed.");
+      uncertain = false;
+    }
+  }
+
+  let compRange: ClaimResult["compRange"];
+  const condComp = conditional.find((l) => l.key === "compensation");
+  if (domestic && input.disruption === "cancellation" && uncertain && condComp) {
+    const reduced = half(condComp.minor);
+    compRange = {
+      full: condComp.minor,
+      reduced,
+      currency: condComp.currency,
+      text:
+        "Compensation is uncertain: " +
+        formatMoney(condComp.minor, condComp.currency) +
+        " if the offered flight lands more than 1 hour from your original arrival, or " +
+        formatMoney(reduced, condComp.currency) +
+        " if it lands within 1 hour (19.8.1.2).",
+    };
+  }
+
   const totalsMap = new Map<Currency, number>();
   for (const l of lines) totalsMap.set(l.currency, (totalsMap.get(l.currency) ?? 0) + l.minor);
   const totals = [...totalsMap.entries()].map(([currency, minor]) => ({ currency, minor }));
@@ -410,7 +466,25 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     causeNote,
     notes,
     citations,
+    compRange,
   };
+}
+
+export type ClaimOutcome = "monetary" | "non-monetary" | "none";
+
+/**
+ * Three outcomes for letters:
+ *  - monetary: cash is claimed (refund, compensation, conditional compensation or delayed-bag payment)
+ *  - non-monetary: no cash, but Part 19 gives re-routing or free care/assistance
+ *  - none: no supported Part 19 entitlement identified
+ */
+export function claimOutcome(r: ClaimResult): ClaimOutcome {
+  if (r.lines.length > 0 || r.atRisk.length > 0 || r.conditional.length > 0) return "monetary";
+  const wantsReroute =
+    r.input.choice === "reroute" &&
+    (r.input.disruption === "cancellation" || (r.input.disruption === "delay" && (r.input.delayMinutes ?? 0) > 3 * H));
+  if (wantsReroute || r.care.length > 0) return "non-monetary";
+  return "none";
 }
 
 function dedupeCare(items: CareItem[]): CareItem[] {

@@ -5,7 +5,6 @@ import { airportCode, cityName } from "@/lib/airports";
 import {
   type ClaimState,
   type DetailKey,
-  ELIGIBILITY_QUESTIONS,
   INITIAL_STATE,
   type Details,
   editCause,
@@ -13,18 +12,21 @@ import {
   editEligibility,
   editEscalation,
   editForm,
-  eligibilityIssues,
+  durationErrors,
+  eligibilityQuestions,
+  eligibilityStatus,
   evidenceItems,
   fireSample,
   needsInput,
   rerouteTiming,
   startOver,
   toMinutes,
+  confirmSampleAsReal,
   useOwnFlight,
 } from "@/lib/claimForm";
-import { buildLetters, isISODate, longDate, NCAA_DRAFT_LABEL, noCashOwed } from "@/lib/letters";
+import { buildClaimPacket, buildLetters, isISODate, longDate, NCAA_DRAFT_LABEL, noCashOwed } from "@/lib/letters";
 import { type Currency, formatMoney } from "@/lib/money";
-import { type Cause, type Choice, type ClaimResult, computeClaim, type Disruption, type Scope } from "@/lib/rules";
+import { type Cause, type Choice, type ClaimOutcome, type ClaimResult, claimOutcome, computeClaim, type Disruption, GAZETTE_DELAY_NOTE, type Scope } from "@/lib/rules";
 
 export const NCAA_PART_19_PDF = "https://ncaa.gov.ng/media/idpf5g44/nigcars-part-19-consumer-protection.pdf";
 export const REPO_URL = "https://github.com/Mzee04/tarmacdue";
@@ -60,6 +62,8 @@ export default function TarmacDue() {
   const [letterTab, setLetterTab] = useState<"airline" | "ncaa">("airline");
   const [copied, setCopied] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<Record<string, boolean>>({});
+  // editable letter previews: null = show the generated text
+  const [edits, setEdits] = useState<{ airline: string | null; ncaa: string | null }>({ airline: null, ncaa: null });
   const [cardVisible, setCardVisible] = useState(true);
   const formRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -96,8 +100,13 @@ export default function TarmacDue() {
 
   const unsupportedIntlDelay = form.disruption === "delay" && form.scope === "international";
   const waiting = !isSample && needsInput(form);
+  const elig = eligibilityStatus(eligibility, form);
+  const questions = eligibilityQuestions(form);
+  const timeErrors = useMemo(() => durationErrors(form), [form]);
+  const badTimes = Object.keys(timeErrors).length > 0;
 
   const result = useMemo(() => {
+    if (badTimes) return { ok: false as const, errors: Object.values(timeErrors).flat() };
     const timing = rerouteTiming(form);
     const blankNotice = form.noticeH.trim() === "" && form.noticeM.trim() === "";
     const blankDelay = form.delayH.trim() === "" && form.delayM.trim() === "";
@@ -115,24 +124,31 @@ export default function TarmacDue() {
       rerouteEarlyMinutes: timing.rerouteEarlyMinutes,
       bagLateMinutes: form.disruption === "bag" && form.bagH.trim() === "" ? undefined : toMinutes(form.bagH, "0"),
       bagFee: form.bagFee,
+      refundAlreadyPaid: elig.refundAlreadyPaid,
+      compensationAlreadyPaid: elig.compensationAlreadyPaid,
     });
-  }, [form]);
+  }, [form, badTimes, timeErrors, elig.refundAlreadyPaid, elig.compensationAlreadyPaid]);
 
-  const issues = eligibilityIssues(eligibility);
+  const issues = elig.unconfirmed;
   const eligible = issues.length === 0;
+  const outcome: ClaimOutcome | null = result.ok && !waiting && !unsupportedIntlDelay && eligible ? claimOutcome(result) : null;
 
   const letters = useMemo(() => {
-    if (!result.ok || waiting || unsupportedIntlDelay || !eligible || noCashOwed(result)) return null;
+    if (!result.ok || outcome === null || outcome === "none") return null;
     return buildLetters(
       result,
       { ...details, today },
       { contacted: escalation.contacted, contactDate: escalation.contactDate, airlineReply: escalation.airlineReply || undefined },
     );
-  }, [result, details, today, escalation, waiting, unsupportedIntlDelay, eligible]);
+  }, [result, details, today, escalation, outcome]);
+
+  const airlineText = letters ? (edits.airline ?? letters.airline) : "";
+  const ncaaText = letters ? (edits.ncaa ?? letters.ncaa) : "";
 
   // field-level errors, shown right under the input that caused them
   const fieldErrors = useMemo(() => {
-    const out: Record<string, string[]> = {};
+    const out: Record<string, string[]> = { ...timeErrors };
+    if (badTimes) return out;
     if (!result.ok && !waiting && !unsupportedIntlDelay) {
       for (const e of result.errors) {
         const key = /^Fare/.test(e)
@@ -154,7 +170,7 @@ export default function TarmacDue() {
       }
     }
     return out;
-  }, [result, waiting, unsupportedIntlDelay]);
+  }, [result, waiting, unsupportedIntlDelay, timeErrors, badTimes]);
 
   function fire() {
     pendingScroll.current = true;
@@ -169,6 +185,11 @@ export default function TarmacDue() {
   function reset() {
     setS(startOver());
     setEvidence({});
+    setEdits({ airline: null, ncaa: null });
+  }
+
+  function confirmReal() {
+    setS((cur) => confirmSampleAsReal(cur));
   }
 
   async function copy(text: string, which: string) {
@@ -201,7 +222,7 @@ export default function TarmacDue() {
       : !result.ok
         ? "Check inputs"
         : !eligible
-          ? "Check eligibility"
+          ? "Confirm eligibility"
           : result.totals.length
             ? result.totals.map((t) => formatMoney(t.minor, t.currency)).join(" + ")
             : result.conditional.length
@@ -245,6 +266,7 @@ export default function TarmacDue() {
               Use my own flight
             </button>
           </div>
+          {fired && isSample && <SampleBanner onBlank={ownFlight} onConfirm={confirmReal} compact />}
           <p className="mt-3 text-sm text-gray-400">Sample: Lagos to Abuja, ₦105,500, cancelled 2 hours before departure for &ldquo;operational reasons&rdquo;.</p>
         </div>
 
@@ -263,6 +285,7 @@ export default function TarmacDue() {
                 waiting={waiting}
                 unsupported={unsupportedIntlDelay}
                 eligibilityIssues={issues}
+                eligibilityNotes={elig.notes}
               />
             </div>
           </div>
@@ -460,13 +483,10 @@ export default function TarmacDue() {
             </div>
           </Step>
 
+          {form.disruption === "cancellation" && (
           <Step n={2} title="What did the airline say caused it?">
             <p className="mb-3 text-sm text-gray-400">
-              {form.disruption === "delay"
-                ? "For a domestic delay the cause doesn't change anything: Part 19 gives care, and beyond 3 hours a refund or a new flight if you don't travel."
-                : form.disruption === "bag"
-                  ? "The cause doesn't change the delayed-bag payment."
-                  : "This decides whether the airline can refuse compensation. Your refund doesn't depend on it."}
+              This decides whether the airline can refuse compensation. Your refund doesn&apos;t depend on it.
             </p>
             <div
               role="radiogroup"
@@ -490,11 +510,17 @@ export default function TarmacDue() {
               ))}
             </div>
           </Step>
+          )}
 
-          <Step n={3} title="Quick eligibility check">
-            <p className="mb-3 text-sm text-gray-400">Untick anything that isn&apos;t true for you.</p>
+          <Step n={form.disruption === "cancellation" ? 3 : 2} title="Quick eligibility check">
+            {fired && isSample && <SampleBanner onBlank={ownFlight} onConfirm={confirmReal} />}
+            <p className="mb-3 text-sm text-gray-400">
+              {isSample
+                ? "The sample is pre-confirmed. On your own flight you tick each statement that is true for you."
+                : "Tick each statement that is true for you. Nothing is assumed."}
+            </p>
             <ul className="space-y-2">
-              {ELIGIBILITY_QUESTIONS.map((q) => (
+              {questions.map((q) => (
                 <li key={q.key}>
                   <label className="flex items-start gap-2 text-sm text-gray-200">
                     <input
@@ -509,13 +535,18 @@ export default function TarmacDue() {
               ))}
             </ul>
             {!eligible && (
+              <p role="status" className="mt-3 rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100" data-testid="eligibility-pending">
+                {isSample ? "Part 19 cash eligibility may not apply." : "Confirm your eligibility to see your estimate and letters."} {issues.join(" ")}
+              </p>
+            )}
+            {eligible && elig.notes.length > 0 && (
               <p role="status" className="mt-3 rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100">
-                Part 19 cash eligibility may not apply. {issues.join(" ")}
+                {elig.notes.join(" ")}
               </p>
             )}
           </Step>
 
-          <Step n={4} title="Your details, for the letters">
+          <Step n={form.disruption === "cancellation" ? 4 : 3} title="Your details, for the letters">
             <p className="mb-3 text-sm text-gray-400">Stays in your browser. Nothing is sent anywhere.</p>
             <div className="grid gap-3 sm:grid-cols-2">
               <Text label="Your full name" value={details.passengerName} onChange={(v) => setD("passengerName", v)} />
@@ -539,7 +570,7 @@ export default function TarmacDue() {
             </button>
           </Step>
 
-          <Step n={5} title="Claim evidence checklist">
+          <Step n={form.disruption === "cancellation" ? 5 : 4} title="Claim evidence checklist">
             <div className="mb-3 flex items-center justify-between gap-3">
               <p className="text-sm text-gray-400">Tick what you have. Documents stay on your device; nothing is uploaded.</p>
               <span className="shrink-0 rounded-full bg-runway px-2.5 py-0.5 text-xs font-black text-tarmac" data-testid="evidence-count">
@@ -566,9 +597,29 @@ export default function TarmacDue() {
 
         {/* letters */}
         <div ref={lettersRef} className="scroll-mt-6 lg:sticky lg:top-6 lg:self-start">
-          <Step n={6} title="Send it: two letters, in order">
+          <Step n={form.disruption === "cancellation" ? 6 : 5} title="Send it: two letters, in order">
             <LettersPanel
               letters={letters}
+              outcome={outcome}
+              airlineText={airlineText}
+              ncaaText={ncaaText}
+              edits={edits}
+              setEdit={(k, v) => setEdits((cur) => ({ ...cur, [k]: v }))}
+              downloadPacket={() =>
+                letters &&
+                result.ok &&
+                download(
+                  buildClaimPacket({
+                    summary: claimSummary(result, isSample),
+                    evidence: items.map((item) => ({ item, ready: !!evidence[item] })),
+                    airline: airlineText,
+                    ncaa: ncaaText,
+                    ncaaDraft: letters.ncaaDraft,
+                    sample: isSample,
+                  }),
+                  "tarmacdue-claim-packet.txt",
+                )
+              }
               result={result}
               waiting={waiting}
               unsupported={unsupportedIntlDelay}
@@ -589,8 +640,8 @@ export default function TarmacDue() {
       {/* print-only letters */}
       {letters && (
         <section className="hidden print:block">
-          <div className="print-letter font-mono text-sm">{letters.airline}</div>
-          <div className="print-letter font-mono text-sm">{letters.ncaa}</div>
+          <div className="print-letter font-mono text-sm">{airlineText}</div>
+          <div className="print-letter font-mono text-sm">{ncaaText}</div>
         </section>
       )}
 
@@ -663,9 +714,11 @@ export interface ClaimCardProps {
   waiting?: boolean;
   unsupported?: boolean;
   eligibilityIssues?: string[];
+  /** notes about refund / compensation already received */
+  eligibilityNotes?: string[];
 }
 
-export function ClaimCard({ result, details, today, isSample, waiting, unsupported, eligibilityIssues: issues = [] }: ClaimCardProps) {
+export function ClaimCard({ result, details, today, isSample, waiting, unsupported, eligibilityIssues: issues = [], eligibilityNotes = [] }: ClaimCardProps) {
   if (unsupported) {
     return (
       <Notice title="Not supported yet" testId="card-unsupported">
@@ -693,7 +746,20 @@ export function ClaimCard({ result, details, today, isSample, waiting, unsupport
       </div>
     );
   }
-  return <BoardingPass r={result} details={details} today={today} isSample={isSample} issues={issues} />;
+  if (issues.length > 0) {
+    return (
+      <div className="rounded-3xl border border-white/15 bg-tarmac-2 p-6 text-gray-100" data-testid="card-eligibility">
+        <p className="text-xs font-bold uppercase tracking-widest text-runway">Confirm eligibility</p>
+        <p className="mt-3 text-lg font-semibold">Tick the eligibility statements that are true for you to see your estimated claim.</p>
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-gray-300">
+          {issues.map((i) => (
+            <li key={i}>{i}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return <BoardingPass r={result} details={details} today={today} isSample={isSample} issues={issues} notes={eligibilityNotes} />;
 }
 
 function Notice({ title, children, testId }: { title: string; children: React.ReactNode; testId?: string }) {
@@ -705,7 +771,7 @@ function Notice({ title, children, testId }: { title: string; children: React.Re
   );
 }
 
-function BoardingPass({ r, details, today, isSample, issues }: { r: ClaimResult; details: Details; today: string; isSample: boolean; issues: string[] }) {
+function BoardingPass({ r, details, today, isSample, issues, notes: eligNotes = [] }: { r: ClaimResult; details: Details; today: string; isSample: boolean; issues: string[]; notes?: string[] }) {
   const fromCity = cityName(details.from, "From");
   const toCity = cityName(details.to, "To");
   const from = airportCode(details.from) ?? fromCity;
@@ -763,6 +829,16 @@ function BoardingPass({ r, details, today, isSample, issues }: { r: ClaimResult;
             <b>Part 19 cash eligibility may not apply.</b> {issues.join(" ")}
           </div>
         )}
+        {eligNotes.length > 0 && (
+          <div role="status" className="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="eligibility-notes">
+            {eligNotes.join(" ")}
+          </div>
+        )}
+        {r.compRange && (
+          <div role="status" className="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="comp-range">
+            <b>Arrival time of the offered flight not known.</b> {r.compRange.text}
+          </div>
+        )}
 
         <ul className="mt-4 space-y-2 text-sm">
           {r.lines.map((l) => (
@@ -815,7 +891,7 @@ function BoardingPass({ r, details, today, isSample, issues }: { r: ClaimResult;
             <b>Regulatory payment timing:</b> {r.deadline.text} <CiteLink cite={r.deadline.cite} />
           </p>
         )}
-        {!noCashOwed(r) && (
+        {claimOutcome(r) !== "none" && (
           <p>
             <b>Response date in your letter:</b> {letterDate} (14 days from today, the date your letter asks the airline to reply by).
           </p>
@@ -825,9 +901,16 @@ function BoardingPass({ r, details, today, isSample, issues }: { r: ClaimResult;
             <b>Also owed free:</b> {r.care.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")}.
           </p>
         )}
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-          <b>Cause:</b> {r.causeNote}
-        </p>
+        {r.notes.includes(GAZETTE_DELAY_NOTE) && (
+          <p className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-amber-900" data-testid="gazette-note">
+            {GAZETTE_DELAY_NOTE}
+          </p>
+        )}
+        {r.input.disruption === "cancellation" && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+            <b>Cause:</b> {r.causeNote}
+          </p>
+        )}
         {r.notes.length > 0 && (
           <details className="text-gray-700">
             <summary className="cursor-pointer font-semibold">Why this amount?</summary>
@@ -860,6 +943,12 @@ function CiteLink({ cite }: { cite: string }) {
 
 function LettersPanel({
   letters,
+  outcome,
+  airlineText,
+  ncaaText,
+  edits,
+  setEdit,
+  downloadPacket,
   result,
   waiting,
   unsupported,
@@ -874,6 +963,12 @@ function LettersPanel({
   today,
 }: {
   letters: ReturnType<typeof buildLetters> | null;
+  outcome: ClaimOutcome | null;
+  airlineText: string;
+  ncaaText: string;
+  edits: { airline: string | null; ncaa: string | null };
+  setEdit: (k: "airline" | "ncaa", v: string | null) => void;
+  downloadPacket: () => void;
   result: ReturnType<typeof computeClaim>;
   waiting: boolean;
   unsupported: boolean;
@@ -891,32 +986,34 @@ function LettersPanel({
   if (waiting) return <p className="text-sm text-gray-300">Enter your flight details and the letters appear here.</p>;
   if (!result.ok) return <p className="text-sm text-gray-300">Fix the input marked in red and the letters appear here.</p>;
   if (!eligible)
-    return <p className="text-sm text-gray-300">Part 19 cash eligibility may not apply, so no demand letter is generated. Check the eligibility answers.</p>;
-  if (!letters) {
+    return (
+      <p className="text-sm text-gray-300" data-testid="letters-eligibility">
+        Confirm the eligibility statements in step 3 to see your estimate and letters.
+      </p>
+    );
+  if (!letters || outcome === "none") {
     return (
       <div className="rounded-xl border border-white/10 bg-tarmac-2 p-4" data-testid="no-money">
-        <p className="text-lg font-bold text-white">{NO_MONEY}.</p>
-        {result.care.length > 0 ? (
-          <p className="mt-2 text-sm text-gray-300">
-            You are still owed free help: {result.care.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")}. Ask at the desk if it
-            isn&apos;t offered.
-          </p>
-        ) : (
-          <p className="mt-2 text-sm text-gray-300">
-            {result.input.disruption !== "bag" && result.input.choice === "reroute"
-              ? "You chose a new flight, so no cash is claimed. Ask the airline to confirm your re-routing in writing."
-              : "No letter is generated, so nothing wrong gets sent."}
-          </p>
-        )}
+        <p className="text-lg font-bold text-white">No supported Part 19 entitlement identified.</p>
+        <p className="mt-2 text-sm text-gray-300">{NO_MONEY}, and no re-routing or free assistance applies to these answers. No letter is generated, so nothing wrong gets sent.</p>
+        {result.notes.includes(GAZETTE_DELAY_NOTE) && <p className="mt-2 text-sm text-gray-300">{GAZETTE_DELAY_NOTE}</p>}
       </div>
     );
   }
-  const currentLetter = letterTab === "airline" ? letters.airline : letters.ncaa;
+  const nonMonetary = outcome === "non-monetary";
+  const currentLetter = letterTab === "airline" ? airlineText : ncaaText;
+  const edited = edits[letterTab] !== null;
   const replyBy = longDate(letters.responseDate);
   return (
     <>
+      {nonMonetary && (
+        <p className="mb-3 rounded-lg border border-runway/40 bg-runway/10 px-3 py-2 text-sm text-gray-100" data-testid="non-monetary">
+          <b className="text-runway">No cash claimed, but you have rights.</b> These letters ask the airline for the{" "}
+          {result.input.choice === "reroute" && result.input.disruption !== "bag" ? "re-routing and free assistance" : "free assistance"} Part 19 requires.
+        </p>
+      )}
       <div className="mb-3 grid grid-cols-2 gap-2">
-        <TabButton active={letterTab === "airline"} onClick={() => setLetterTab("airline")} label="Step 1 · Airline" sub="Send today" />
+        <TabButton active={letterTab === "airline"} onClick={() => setLetterTab("airline")} label={nonMonetary ? "Step 1 · Airline request" : "Step 1 · Airline"} sub="Send today" />
         <TabButton
           active={letterTab === "ncaa"}
           onClick={() => setLetterTab("ncaa")}
@@ -956,27 +1053,41 @@ function LettersPanel({
                   className="w-full rounded-lg border border-white/15 bg-tarmac-2 px-3 py-2 text-white"
                 >
                   <option value="">Choose…</option>
-                  <option value="none">No reply</option>
+                  <option value="none">No reply yet</option>
                   <option value="refused">Replied and refused</option>
                   <option value="unresolved">Replied, still unresolved</option>
+                  <option value="resolved">Resolved by the airline</option>
                 </select>
               </label>
             </div>
           )}
           {letters.ncaaDraft && (
-            <p role="status" className="rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100" data-testid="ncaa-draft">
-              {NCAA_DRAFT_LABEL}. The NCAA asks you to notify the airline first (19.24.1.3).
-            </p>
+            <div role="status" className="rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100" data-testid="ncaa-draft">
+              <p>
+                {NCAA_DRAFT_LABEL}. The NCAA asks you to notify the airline first (19.24.1.3).
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {letters.ncaaDraftReasons.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       )}
 
-      <pre
-        className="max-h-[460px] overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-paper p-4 font-mono text-[13px] leading-relaxed text-gray-900"
+      <label className="mb-1.5 block text-xs text-gray-400" htmlFor="letter-editor">
+        You can edit this letter before copying or downloading.
+      </label>
+      <textarea
+        id="letter-editor"
+        aria-label={letterTab === "airline" ? "Airline letter (editable)" : "NCAA letter (editable)"}
+        value={currentLetter}
+        onChange={(e) => setEdit(letterTab, e.target.value)}
+        spellCheck={false}
+        className="h-[460px] w-full resize-y rounded-xl border border-white/10 bg-paper p-4 font-mono text-[13px] leading-relaxed text-gray-900"
         data-testid="letter"
-      >
-        {currentLetter}
-      </pre>
+      />
       <div className="mt-3 flex flex-wrap gap-2">
         <ActionButton onClick={() => copy(currentLetter, letterTab)}>
           {copied === letterTab ? "Copied" : copied === "failed" ? "Copy failed: select the text" : "Copy letter"}
@@ -984,9 +1095,14 @@ function LettersPanel({
         <ActionButton onClick={() => download(currentLetter, letterTab === "airline" ? "tarmacdue-airline-claim.txt" : "tarmacdue-ncaa-complaint.txt")}>
           Download .txt
         </ActionButton>
+        {edited && <ActionButton onClick={() => setEdit(letterTab, null)}>Reset to generated text</ActionButton>}
+        <ActionButton onClick={downloadPacket}>Download claim packet (.txt)</ActionButton>
         <ActionButton onClick={() => window.print()}>Print card + letters</ActionButton>
       </div>
-      <p className="mt-2 text-xs text-gray-400">Your letter asks the airline to respond by {replyBy}. That is your requested date, not a deadline set by Part 19.</p>
+      <p className="mt-2 text-xs text-gray-400">
+        Your letter asks the airline to respond by {replyBy}. That is your requested date, not a deadline set by Part 19. The claim packet bundles the summary,
+        evidence checklist and both letters.
+      </p>
     </>
   );
 }
@@ -1185,4 +1301,40 @@ function ActionButton({ onClick, children }: { onClick: () => void; children: Re
       {children}
     </button>
   );
+}
+
+function SampleBanner({ onBlank, onConfirm, compact }: { onBlank: () => void; onConfirm: () => void; compact?: boolean }) {
+  return (
+    <div className={"no-print rounded-xl border border-runway/50 bg-runway/10 p-3 " + (compact ? "mt-4" : "mb-3")} data-testid="sample-banner">
+      <p className="text-sm text-gray-100">
+        <b className="text-runway">SAMPLE.</b> You&apos;re looking at the demo flight. Any edits stay labelled SAMPLE until you switch.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" onClick={onConfirm} className="rounded-lg bg-runway px-3 py-2 text-sm font-bold text-tarmac">
+          Use these values as my real flight
+        </button>
+        <button type="button" onClick={onBlank} className="rounded-lg border border-white/20 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5">
+          Switch to blank personal claim
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** plain-text claim summary for the downloadable packet */
+function claimSummary(r: ClaimResult, isSample: boolean): string[] {
+  const out: string[] = [];
+  const label = r.input.disruption === "cancellation" ? "Cancellation" : r.input.disruption === "delay" ? "Delay" : "Delayed bag";
+  out.push((isSample ? "Sample · " : "") + label + " · " + (r.input.scope === "domestic" ? "within Nigeria" : "international"));
+  const owed = r.totals.map((t) => formatMoney(t.minor, t.currency)).join(" + ");
+  out.push("Estimated eligible claim: " + (r.totals.length ? owed : "no cash counted"));
+  for (const l of r.lines) out.push("- " + l.label + ": " + formatMoney(l.minor, l.currency) + " [NCAR 2023 " + l.cite + "]");
+  for (const l of r.atRisk) out.push("- " + l.label + ": " + formatMoney(l.minor, l.currency) + " (airline can refuse only with proof) [NCAR 2023 " + l.cite + "]");
+  for (const l of r.conditional) out.push("- " + l.label + ": " + formatMoney(l.minor, l.currency) + " (uncertain until the offered flight's times are known) [NCAR 2023 " + l.cite + "]");
+  if (r.compRange) out.push(r.compRange.text);
+  if (r.care.length) out.push("Also owed free: " + r.care.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ") + ".");
+  if (r.deadline) out.push("Regulatory payment timing: " + r.deadline.text);
+  if (r.notes.includes(GAZETTE_DELAY_NOTE)) out.push(GAZETTE_DELAY_NOTE);
+  out.push("Subject to eligibility and supporting evidence.");
+  return out;
 }
