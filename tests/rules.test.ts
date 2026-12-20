@@ -105,13 +105,14 @@ describe("re-routing reduction (19.8.1.2)", () => {
   });
   it("international: within 3 hours halves, but only where compensation is owed", () => {
     // told 1 day ahead, new flight lands 2h30 late: (d)(3) doesn't apply (needs < 2h), so compensation halved
-    const r = ok(cancel({ scope: "international", noticeMinutes: 24 * H, rerouteLateMinutes: 150 }));
+    const r = ok(cancel({ scope: "international", noticeMinutes: 24 * H, rerouteLateMinutes: 150, rerouteEarlyMinutes: 0 }));
     expect(r.lines.find((l) => l.key === "compensation")!.minor).toBe(1_582_500); // 30% of 105,500 = 31,650 / 2
   });
 });
 
 describe("international cancellation (19.7.1.1(d))", () => {
-  const intl = (over: Partial<ClaimInput>) => cancel({ scope: "international", ...over });
+  // rerouteEarlyMinutes 0: the offered flight leaves at the booked time, so only arrival timing decides
+  const intl = (over: Partial<ClaimInput>) => cancel({ scope: "international", rerouteEarlyMinutes: 0, ...over });
   it("30% when told under 7 days", () => {
     const r = ok(intl({ noticeMinutes: 7 * 24 * H - 1 }));
     expect(r.lines.find((l) => l.key === "compensation")!.minor).toBe(3_165_000);
@@ -181,7 +182,10 @@ describe("international delay is out of scope", () => {
   it("returns a clear message instead of a card", () => {
     const r = computeClaim(delay(3 * H, { scope: "international" }));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors[0]).toMatch(/within Nigeria/);
+    if (!r.ok)
+        expect(r.errors[0]).toBe(
+          "International flight delays are not currently supported. This calculator covers domestic flight delays, international cancellations, and delayed baggage.",
+        );
   });
 });
 

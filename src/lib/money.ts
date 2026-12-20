@@ -9,16 +9,50 @@ export type ParseResult = { ok: true; minor: number } | { ok: false; error: stri
 /**
  * Turn an amount typed by a person ("105500", "105,500", "₦105,500.50") into
  * integer minor units (kobo or cents). All money math in TarmacDue is integer.
+ *
+ * Strict on purpose: at most one leading currency sign, and commas only as
+ * thousands separators in groups of three. "₦$1,05,500", "1,05,500",
+ * "105,50" and "10,5500" are rejected instead of being silently rewritten.
  */
 export function parseMajor(raw: string | number, label = "Amount"): ParseResult {
-  const text = String(raw).trim().replace(/[₦$,\s]/g, "").replace(/^NGN|^USD/i, "");
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return { ok: false, error: `${label} must be a number.` };
+    raw = String(raw);
+  }
+  const original = String(raw).trim();
+  if (original === "") return { ok: false, error: `${label} is empty.` };
+
+  let text = original.replace(/\s+/g, "");
+  let negative = false;
+  if (text.startsWith("-")) {
+    negative = true;
+    text = text.slice(1);
+  }
+
+  // one optional leading currency sign or code
+  const lead = /^(₦|\$|NGN|USD)/i.exec(text);
+  if (lead) text = text.slice(lead[1].length);
+  if (/[₦$]|NGN|USD/i.test(text)) {
+    return { ok: false, error: `${label} has more than one currency sign. Use one, like ₦105,500.` };
+  }
   if (text === "") return { ok: false, error: `${label} is empty.` };
-  if (!/^-?\d+(\.\d{1,2})?$/.test(text)) {
+
+  const [whole, frac, ...rest] = text.split(".");
+  if (rest.length > 0) return { ok: false, error: `${label} must be a number with at most 2 decimal places.` };
+  if (frac !== undefined && !/^\d{1,2}$/.test(frac)) {
     return { ok: false, error: `${label} must be a number with at most 2 decimal places.` };
   }
-  const negative = text.startsWith("-");
-  const [whole, frac = ""] = text.replace("-", "").split(".");
-  const minor = Number(whole) * 100 + Number((frac + "00").slice(0, 2));
+  const wholeOk = /^\d+$/.test(whole) || /^\d{1,3}(,\d{3})+$/.test(whole);
+  if (!wholeOk) {
+    if (/^[\d,]+$/.test(whole) && whole.includes(",")) {
+      return { ok: false, error: `${label} has commas in the wrong place. Group thousands like 105,500.` };
+    }
+    return { ok: false, error: `${label} must be a number with at most 2 decimal places.` };
+  }
+
+  const digits = whole.replace(/,/g, "");
+  const minor = Number(digits) * 100 + Number(((frac ?? "") + "00").slice(0, 2));
+  if (!Number.isSafeInteger(minor)) return { ok: false, error: `${label} looks too large.` };
   if (negative && minor !== 0) return { ok: false, error: `${label} can't be negative.` };
   if (minor === 0) return { ok: false, error: `${label} must be more than zero.` };
   if (minor > MAX_FARE_MAJOR * 100) return { ok: false, error: `${label} looks too large.` };

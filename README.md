@@ -2,24 +2,24 @@
 
 **Your flight was cancelled. The airline said "rebook". Nigerian law says it may owe you cash.**
 
-TarmacDue turns a cancelled flight, a long delay or a delayed bag into a claim card that shows exactly what the airline owes under the **Nigeria Civil Aviation Regulations 2023, Part 19 (Consumer Protection)**, with the math written out and the section cited on every line. Then it writes the two letters you need: one to the airline, and one to the NCAA if the airline hasn't paid within 14 days.
+TarmacDue turns a cancelled flight, a long delay or a delayed bag into a claim card that shows exactly what the airline owes under the **Nigeria Civil Aviation Regulations 2023, Part 19 (Consumer Protection)**, with the math written out and the section cited on every line. Then it writes the two letters you need: one to the airline, and one to the NCAA, kept as a draft until you confirm you contacted the airline.
 
 Built for **Zura Hack: Beta Edition** (Fintech & payments) by **Toyyib Olamilekan**.
 
 - No accounts, no API keys, no live flight data. Everything runs in the browser; nothing you type leaves it.
 - Every naira is integer kobo. `₦131,875 = ₦105,500 fare + ₦26,375 (25%)`, exactly.
-- 92 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
+- 154 tests cover every threshold in the rules (23 h 59 min vs 24 h, 3 h vs 3 h 01 min, 6 h vs 6 h 01 min, 7 days, re-routing cut-offs, bad input).
 
 ## Try it in 10 seconds
 
-Press **Fire it for me**. The sample is a Lagos to Abuja ticket (₦105,500) cancelled 2 hours before departure "due to operational reasons". The card flips from *Airline said: rebook* to **Airline owes you ₦131,875**, with the sections, the refund deadline and the cause rule. Then tap the three cause buttons under the card, or change the fare, the notice time or the disruption type and watch the card recompute.
+Press **Fire it for me**. The sample is a Lagos to Abuja ticket (₦105,500) cancelled 2 hours before departure "due to operational reasons". The card flips from *Airline said: rebook* to **Estimated eligible claim ₦131,875**, with the sections, the refund deadline and the cause rule. Then tap the three cause buttons under the card, or change the fare, the notice time or the disruption type and watch the card recompute.
 
 ## Run it
 
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # vitest: 92 tests
+npm test           # vitest: 154 tests
 npm run typecheck  # tsc --noEmit
 npm run build      # next build
 ```
@@ -34,11 +34,11 @@ All section numbers are from the NCAA's published text of NCAR 2023 Part 19. "Co
 |---|---|---|
 | **Cancelled, domestic**, told less than 24 h before departure | Refund (or new flight) **+ 25%** | 19.7.1.1(c), 19.8.1.1(a), 19.9.1.1 |
 | **Cancelled, international**, told less than 7 days before | Refund (or new flight) **+ 30%** | 19.7.1.1(d)(1), 19.8.1.1(b) |
-| International, told 3 to 7 days ahead and offered a flight landing under 4 h late | No compensation | 19.7.1.1(d)(2) |
-| International, told under 7 days ahead and offered a flight landing under 2 h late | No compensation | 19.7.1.1(d)(3) |
+| International, told 3 to 7 days ahead and offered a flight leaving no more than 2 h early and landing under 4 h late | No compensation | 19.7.1.1(d)(2) |
+| International, told under 7 days ahead and offered a flight leaving no more than 1 h early and landing under 2 h late | No compensation | 19.7.1.1(d)(3) |
 | Offered a new flight landing within 1 h (domestic) or 3 h (international) of the original | Compensation may be halved | 19.8.1.2 |
 | **Delayed, domestic**, 2 h | Refreshments, two calls/SMS/emails | 19.6.1.1(a), 19.10 |
-| Domestic, beyond 3 h | Refund or new flight | 19.6.1.1(b), 19.9.1.1 |
+| Domestic, beyond 3 h | Refund or new flight, if you choose not to travel (default: "I still took the flight", no refund) | 19.6.1.1(b), 19.9.1.1 |
 | Domestic, more than 6 h ("lengthy delay") | **+ 25%** | 19.6.1.1(d), 19.8.1.1(a) |
 | **Bag didn't arrive** | **₦10,000** domestic / **$170** international first-needs payment, bag sent on the next flight | 19.18.2.1(a) |
 | Bag not delivered within 24 h | Checked-bag fee refunded too | 19.18.2.1(d) |
@@ -58,10 +58,12 @@ The ₦10,000 / $170 delayed-bag payment is in 19.18.2.1(a) and was restated by 
 ```
 src/lib/money.ts     parse "₦105,500" → 10550000 kobo; integer percent and half; formatting
 src/lib/rules.ts     computeClaim(input) → lines, at-risk compensation, care, deadline, citations
-src/lib/letters.ts   step 1 airline claim and step 2 NCAA complaint, with the 14-day date
+src/lib/letters.ts   step 1 airline claim and step 2 NCAA complaint (draft until the airline was contacted)
 src/lib/sample.ts    the "Fire it for me" sample
+src/lib/claimForm.ts sample vs personal-flight state, eligibility questions, evidence checklist
+src/lib/airports.ts  real IATA codes for Nigerian and common international airports
 src/components/TarmacDue.tsx   the page: cause question, inputs, boarding-pass card, letters
-tests/               92 vitest tests
+tests/               154 vitest tests
 ```
 
 `computeClaim` is a pure function, so the judge demo and the tests run the same code.
@@ -70,7 +72,7 @@ tests/               92 vitest tests
 
 - **Not legal advice.** TarmacDue is a passenger-rights tool. It reads the regulation; it doesn't know your ticket's fare rules or what the airline can prove.
 - **International delays are left out on purpose.** 19.6.2.1(a) ties 30% compensation to international delays of 2 to 4 hours, then lists only a meal and calls beyond 4 hours (and a hotel from 6 hours). Read literally, a 5-hour delay would pay less than a 3-hour one. Rather than guess what the drafters meant, TarmacDue covers delays on flights within Nigeria and says so on screen. International cancellations and delayed bags are covered.
-- **Re-routing rules are simplified.** 19.7.1.1(d)(2)/(3) also limit how much *earlier* the offered flight may leave; TarmacDue only asks how late it lands.
+- **Re-routing departure time.** For international cancellations TarmacDue asks how much earlier the offered flight would leave, as well as its arrival. If either is left blank, the compensation is shown as uncertain.
 - **Not modelled:** denied boarding, downgrading (19.11), lost or damaged bags beyond the first-needs payment (those follow the Civil Aviation Act, 19.18.2.1(b)), hotel rules for night delays (mentioned, not priced), and taxes or fees that may not be refundable.
 - **Delay thresholds:** "after two hours" is read as 2 h 00 min or more; "beyond three hours" and "more than six hours" as strictly over.
 - **NCAA contact** in the step 2 letter (Director General, attention the Director, Consumer Protection; cpd@ncaa.gov.ng; copies, never originals) is taken from the complaint guideline on ncaa.gov.ng. Check it is still current before you send.

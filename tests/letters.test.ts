@@ -54,12 +54,14 @@ describe("airline letter (step 1)", () => {
 });
 
 describe("NCAA letter (step 2)", () => {
-  it("cites the complaint sections and the date the airline missed", () => {
+  it("is a draft until the passenger confirms contacting the airline", () => {
     expect(letters.ncaa).toContain("19.22.1.1");
     expect(letters.ncaa).toContain("19.24.1.3");
     expect(letters.ncaa).toContain("19.24.1.4");
-    expect(letters.ncaa).toContain("not settled by 3 January 2027");
+    expect(letters.ncaa).toContain("DRAFT (send Step 1 to the airline first)");
     expect(letters.ncaa).toContain("claiming ₦131,875");
+    expect(letters.ncaa).not.toMatch(/I wrote to/);
+    expect(letters.ncaaDraft).toBe(true);
   });
   it("is addressed the way the NCAA's complaint page asks", () => {
     expect(letters.ncaa).toContain("To: The Director General, Nigerian Civil Aviation Authority");

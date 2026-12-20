@@ -29,6 +29,8 @@ body {
 .flip {
   perspective: 1600px;
 }
+/* Only the visible side takes part in layout, so the short SMS card doesn't
+   inherit the tall boarding-pass height (and vice versa). */
 .flip-inner {
   display: grid;
   transition: transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -42,8 +44,22 @@ body {
 .flip-back {
   transform: rotateY(180deg);
 }
+.flip:not(.flipped) .flip-back {
+  display: none;
+}
 .flipped .flip-inner {
   transform: rotateY(180deg);
+}
+.flipped .flip-front {
+  display: none;
+}
+@media print {
+  .flipped .flip-front {
+    display: none !important;
+  }
+  .flip .flip-back {
+    display: block !important;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .flip-inner {

@@ -6,3 +6,9 @@
 Note: 19.18.2.1(a)(2) prints the international amount as "One hundred and seventy USD ($1 70)"; TarmacDue reads it as $170, matching the words and the NCAA's 2024 statement.
 
 - NCAA complaint guideline (ncaa.gov.ng, report forms, complaint form): complain first to the service provider's Consumer Affairs Unit; then write to the Director General, attention the Director Consumer Protection, or email cpd@ncaa.gov.ng; attach copies of documents, never originals.
+
+Applicability: 19.2.1.1 (flights within Nigeria, flights into Nigeria from abroad unless already compensated there, flight segments starting in Nigeria) and 19.2.1.2 (confirmed reservation and on-time check-in, except cancellations) are used by the eligibility check.
+
+International cancellation re-routing: 19.7.1.1(d)(2) removes compensation when the passenger was told between 3 and 7 days ahead and offered re-routing that lets them depart not more than 2 hours before the scheduled departure and arrive less than 4 hours after the scheduled arrival; 19.7.1.1(d)(3) does the same for notice under 7 days with departure not more than 1 hour early and arrival less than 2 hours late. Both the departure and the arrival condition must hold.
+
+Delays: 19.6.1.1(b) gives reimbursement (19.9.1.1(a), the unutilised ticket for the part or parts of the journey not made) or re-routing beyond 3 hours, so a passenger who waited and took the delayed flight is not shown a fare refund by default.

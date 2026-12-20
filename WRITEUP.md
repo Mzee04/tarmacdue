@@ -10,14 +10,14 @@ When a Nigerian flight is cancelled or badly delayed, passengers get an SMS that
 
 1. Asks the cause first, because that decides whether the airline can refuse compensation.
 2. Takes the fare and what happened (cancellation notice, delay length, or a missing bag).
-3. Shows a boarding-pass claim card: the amount owed, the sum written out, the Part 19 section on every line, the refund deadline and the free care owed.
-4. Writes two letters: a claim to the airline with a 14-day deadline, and a complaint to the NCAA for when that deadline passes.
+3. Shows a boarding-pass claim card: the estimated eligible claim, the sum written out, the Part 19 section on every line, the refund deadline and the free care owed.
+4. Writes two letters: a claim to the airline with the response date you ask for, and a complaint to the NCAA that stays a draft until you confirm you contacted the airline.
 
-One click on **Fire it for me** shows the sample: Lagos to Abuja, ₦105,500, cancelled two hours before departure for "operational reasons" → **₦131,875**.
+One click on **Fire it for me** shows the sample: Lagos to Abuja, ₦105,500, cancelled two hours before departure for "operational reasons" → **Estimated eligible claim ₦131,875**.
 
 ## How it's built
 
-Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 92 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
+Next.js (App Router), TypeScript and Tailwind CSS. The rules engine is a pure TypeScript function over integer kobo, with 154 vitest tests on every threshold in the regulation. No backend, no accounts, no API keys; nothing the passenger types leaves the browser.
 
 ## What was hard
 

@@ -13,7 +13,9 @@ describe("page renders", () => {
   it("shows the hero, the Fire it for me button and the sample card", () => {
     const t = text(renderToStaticMarkup(createElement(TarmacDue)));
     expect(t).toContain("Fire it for me");
-    expect(t).toContain("Airline owes you");
+    expect(t).toContain("Estimated eligible claim");
+    expect(t).toContain("Based on your answers and NCAR 2023 Part 19. Subject to eligibility and supporting evidence.");
+    expect(t).not.toContain("Airline owes you");
     expect(t).toContain("₦131,875");
     expect(t).toContain("= ₦105,500 fare + ₦26,375 comp.");
     expect(t).toContain("Step 1 · Airline");
@@ -26,16 +28,16 @@ describe("claim card renders every case", () => {
     expect(t).toContain("LOS");
     expect(t).toContain("ABV");
     expect(t).toContain("NCAR 2023 Part 19 · 19.7.1.1(c), 19.8.1.1(a)");
-    expect(t).toContain("pay by 3 January 2027");
+    expect(t).toContain("Response date in your letter: 3 January 2027");
   });
   it("extraordinary: compensation shown as refusable, total is the refund", () => {
     const t = card({ cause: "extraordinary" });
     expect(t).toContain("airline can refuse only with proof");
-    expect(t).toMatch(/Airline owes you ₦105,500 =/);
+    expect(t).toMatch(/Estimated eligible claim ₦105,500 =/);
   });
   it("short delay: ₦0 cash, explains why", () => {
     const t = card({ disruption: "delay", delayMinutes: 90 });
-    expect(t).toContain("Cash owed right now ₦0");
+    expect(t).toContain("Estimated eligible claim ₦0");
     expect(t).toContain("Under 2 hours");
   });
   it("international bag with a naira fee: two currencies", () => {

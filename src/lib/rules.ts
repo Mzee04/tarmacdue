@@ -14,8 +14,12 @@ export type Scope = "domestic" | "international";
 export type Disruption = "cancellation" | "delay" | "bag";
 /** airline: the airline's own problem; unknown: airline gave no reason or said "operational"; extraordinary: weather, security, airport closure and the like */
 export type Cause = "airline" | "unknown" | "extraordinary";
-/** what the passenger wants back when Part 19 gives a choice (19.9.1.1) */
-export type Choice = "refund" | "reroute";
+/**
+ * what the passenger wants back when Part 19 gives a choice (19.9.1.1).
+ * "flew": a delayed passenger who waited and took the delayed flight, so the ticket was used
+ * and no refund of it is claimed (19.9.1.1(a) reimburses the unutilised ticket). Default for delays.
+ */
+export type Choice = "refund" | "reroute" | "flew";
 
 export interface ClaimInput {
   scope: Scope;
@@ -30,8 +34,15 @@ export interface ClaimInput {
   delayMinutes?: number;
   /** cancellation, or a domestic delay beyond 3 hours: refund or a new flight */
   choice?: Choice;
-  /** if the airline offered a new flight: how many minutes after your original arrival it lands. null = none offered */
+  /**
+   * if the airline offered a new flight: how many minutes after your original arrival it lands
+   * (negative = it lands earlier). null = none offered; undefined = offered, arrival timing unknown.
+   */
   rerouteLateMinutes?: number | null;
+  /** if offered: how many minutes before your original departure the new flight leaves (0 = not earlier). null/undefined = unknown */
+  rerouteEarlyMinutes?: number | null;
+  /** the offered new flight's arrival timing is not known */
+  rerouteLateUnknown?: boolean;
   /** bag: minutes since your flight arrived that the bag is still missing (or arrived after) */
   bagLateMinutes?: number;
   /** bag: checked-baggage fee you paid, as typed, in the fare currency (optional) */
@@ -66,6 +77,10 @@ export interface ClaimResult {
   totals: { currency: Currency; minor: number }[];
   /** when refunds are due */
   deadline: { text: string; cite: string; days: number } | null;
+  /** compensation that depends on facts not yet known (e.g. the offered flight's departure time) */
+  conditional: MoneyLine[];
+  /** true when compensation can't be settled until the missing timing is known */
+  uncertain: boolean;
   /** one line on what the cause answer does to this claim */
   causeNote: string;
   notes: string[];
@@ -122,6 +137,27 @@ function asMinutes(value: number | undefined, label: string, errors: string[]): 
   return value;
 }
 
+/** like asMinutes, but allows negative values (a new flight that lands before the original arrival) */
+function asSignedMinutes(value: number, label: string, errors: string[]): number {
+  if (Number.isNaN(value)) {
+    errors.push(`${label} must be a number.`);
+    return 0;
+  }
+  if (!Number.isFinite(value)) {
+    errors.push(`${label} must be a number.`);
+    return 0;
+  }
+  if (!Number.isInteger(value)) {
+    errors.push(`${label} must be whole minutes.`);
+    return 0;
+  }
+  if (Math.abs(value) > 365 * DAY) {
+    errors.push(`${label} looks too large.`);
+    return 0;
+  }
+  return value;
+}
+
 function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
@@ -144,6 +180,8 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
   const errors: string[] = [];
   const lines: MoneyLine[] = [];
   const atRisk: MoneyLine[] = [];
+  const conditional: MoneyLine[] = [];
+  let uncertain = false;
   const care: CareItem[] = [];
   const notes: string[] = [];
   let deadline: ClaimResult["deadline"] = null;
@@ -182,8 +220,12 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
   if (input.disruption === "cancellation") {
     const notice = asMinutes(input.noticeMinutes, "Notice time", errors);
     const late = input.rerouteLateMinutes;
-    const rerouteOffered = late !== null && late !== undefined;
-    const rerouteLate = rerouteOffered ? asMinutes(late, "New flight's arrival delay", errors) : 0;
+    const rerouteOffered = late !== null;
+    const lateUnknown = rerouteOffered && (late === undefined || input.rerouteLateUnknown === true);
+    const rerouteLate = rerouteOffered && !lateUnknown ? asSignedMinutes(late as number, "New flight's arrival delay", errors) : 0;
+    const earlyRaw = input.rerouteEarlyMinutes;
+    const earlyKnown = rerouteOffered && earlyRaw !== null && earlyRaw !== undefined;
+    const rerouteEarly = earlyKnown ? asMinutes(earlyRaw as number, "New flight's earlier departure", errors) : 0;
     if (errors.length) return { ok: false, errors };
 
     // 19.7.1.1(a)/(b): care while waiting, and the refund-or-reroute choice
@@ -198,6 +240,8 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     // is compensation owed at all?
     let compOwed: boolean;
     let compReason: string;
+    // an offered flight can remove compensation only if both its departure and its arrival timing are known
+    const timingUnknown = rerouteOffered && (lateUnknown || (!domestic && !earlyKnown));
     if (domestic) {
       compOwed = notice < RULES.domesticNoticeMinutes;
       compReason = compOwed
@@ -206,15 +250,35 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     } else if (notice >= RULES.internationalNoticeMinutes) {
       compOwed = false;
       compReason = `You were told ${hoursText(notice)} before departure. 7 days or more of notice means no compensation (19.7.1.1(d)(1)).`;
-    } else if (rerouteOffered && notice >= RULES.internationalShortNoticeMinutes && rerouteLate < 4 * H) {
+    } else if (
+      rerouteOffered &&
+      !timingUnknown &&
+      notice >= RULES.internationalShortNoticeMinutes &&
+      rerouteEarly <= 2 * H &&
+      rerouteLate < 4 * H
+    ) {
+      // 19.7.1.1(d)(2): 3-7 days, depart not more than 2 h early, arrive less than 4 h late
       compOwed = false;
-      compReason = "Told 3 to 7 days ahead and offered a flight landing under 4 hours late: no compensation (19.7.1.1(d)(2)).";
-    } else if (rerouteOffered && rerouteLate < 2 * H) {
+      compReason =
+        "Told 3 to 7 days ahead and offered a flight leaving no more than 2 hours early and landing less than 4 hours late: no compensation (19.7.1.1(d)(2)).";
+    } else if (rerouteOffered && !timingUnknown && rerouteEarly <= 1 * H && rerouteLate < 2 * H) {
+      // 19.7.1.1(d)(3): under 7 days, depart not more than 1 h early, arrive less than 2 h late
       compOwed = false;
-      compReason = "Told under 7 days ahead but offered a flight landing under 2 hours late: no compensation (19.7.1.1(d)(3)).";
+      compReason =
+        "Told under 7 days ahead but offered a flight leaving no more than 1 hour early and landing less than 2 hours late: no compensation (19.7.1.1(d)(3)).";
     } else {
       compOwed = true;
       compReason = `You were told ${hoursText(notice)} before departure, under the 7 days that 19.7.1.1(d) requires.`;
+      if (rerouteOffered && !timingUnknown && notice < RULES.internationalNoticeMinutes) {
+        compReason +=
+          " The flight offered doesn't meet both timing conditions (departure and arrival) that would remove compensation (19.7.1.1(d)(2)/(3)).";
+      }
+    }
+    if (!domestic && timingUnknown && notice < RULES.internationalNoticeMinutes) {
+      compOwed = true;
+      uncertain = true;
+      compReason =
+        "The airline offered another flight, but its departure or arrival timing isn't known. Whether that offer removes compensation depends on both (19.7.1.1(d)(2)/(3)), so the compensation below is uncertain until you add the times.";
     }
     notes.push(compReason);
 
@@ -223,7 +287,7 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
       let math = fmtPct(fareText(), compPct);
       let cite = `${domestic ? "19.7.1.1(c)" : "19.7.1.1(d)"}, ${compCite}`;
       const halfLimit = domestic ? RULES.rerouteHalfDomesticMinutes : RULES.rerouteHalfInternationalMinutes;
-      if (rerouteOffered && rerouteLate <= halfLimit) {
+      if (rerouteOffered && !lateUnknown && rerouteLate <= halfLimit) {
         comp = half(comp);
         math += " × 50%";
         cite += ", 19.8.1.2";
@@ -232,14 +296,20 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
         );
       }
       const line: MoneyLine = { key: "compensation", label: `Compensation (${compPct}% of fare)`, minor: comp, currency: input.currency, cite, math };
-      if (extraordinary) atRisk.push(line);
+      if (uncertain) conditional.push(line);
+      else if (extraordinary) atRisk.push(line);
       else lines.push(line);
     }
     causeNote = causeText(input.cause, compOwed, "19.7.1.3", lines.some((l) => l.key === "refund"));
   } else if (input.disruption === "delay") {
     if (!domestic) {
       // 19.6.2.1 reads oddly (30% for 2-4 h, only care beyond); out of scope, see README Limits
-      return { ok: false, errors: ["TarmacDue covers delays on flights within Nigeria. International delays aren't covered yet (see README, Limits)."] };
+      return {
+        ok: false,
+        errors: [
+          "International flight delays are not currently supported. This calculator covers domestic flight delays, international cancellations, and delayed baggage.",
+        ],
+      };
     }
     const delay = asMinutes(input.delayMinutes, "Delay", errors);
     if (errors.length) return { ok: false, errors };
@@ -249,9 +319,18 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
         care.push({ key: "refreshments", label: "Refreshments", cite: "19.6.1.1(a), 19.10.1.1(a)" });
         care.push({ key: "calls", label: "Two free calls, SMS or emails", cite: "19.6.1.1(a), 19.10.1.2" });
       }
+      // Default for a delay: the passenger waited and took the flight, so the ticket was used.
+      const choice = input.choice ?? "flew";
       if (delay > 3 * H) {
-        if ((input.choice ?? "refund") === "refund") pushRefund("19.6.1.1(b), 19.9.1.1(a)");
-        else notes.push("Past 3 hours you can take a refund or a new flight; you chose a new flight (19.6.1.1(b), 19.9.1.1(b)).");
+        if (choice === "refund") pushRefund("19.6.1.1(b), 19.9.1.1(a)");
+        else if (choice === "reroute")
+          notes.push("Past 3 hours you can take a refund or a new flight; you chose a new flight (19.6.1.1(b), 19.9.1.1(b)).");
+        else
+          notes.push(
+            "You waited and took the delayed flight, so no ticket refund is counted: a refund under 19.9.1.1(a) is for the unutilised ticket, which applies if you choose not to travel after a delay beyond 3 hours (19.6.1.1(b)).",
+          );
+      } else if (choice === "refund" || choice === "reroute") {
+        notes.push("The refund or new-flight choice starts only beyond 3 hours (19.6.1.1(b)).");
       }
       let compOwed = false;
       if (delay > 6 * H) {
@@ -309,6 +388,11 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
       );
     }
     notes.push("The NCAA restated this ₦10,000 domestic / $170 international first-needs payment on 25 Oct 2024.");
+    deadline = {
+      text: "The first-needs payment is to be tendered immediately.",
+      cite: "19.18.2.1(a)",
+      days: 0,
+    };
     causeNote = "The cause doesn't change the delayed-bag payment.";
   } else {
     return { ok: false, errors: ["Pick cancellation, delay or delayed bag."] };
@@ -319,7 +403,7 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
   const totals = [...totalsMap.entries()].map(([currency, minor]) => ({ currency, minor }));
 
   const citations = unique(
-    [...lines, ...atRisk, ...care]
+    [...lines, ...atRisk, ...conditional, ...care]
       .flatMap((x) => x.cite.split(", "))
       .concat(deadline ? [(deadline as { cite: string }).cite] : []),
   ).sort(compareCites);
@@ -332,6 +416,8 @@ export function computeClaim(input: ClaimInput): ClaimResult | ClaimError {
     care: dedupeCare(care),
     totals,
     deadline,
+    conditional,
+    uncertain,
     causeNote,
     notes,
     citations,

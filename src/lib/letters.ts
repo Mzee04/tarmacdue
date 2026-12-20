@@ -5,7 +5,7 @@ export interface LetterDetails {
   passengerName?: string;
   airline?: string;
   flightNumber?: string;
-  flightDate?: string; // as the passenger writes it
+  flightDate?: string; // as the passenger writes it, or YYYY-MM-DD from a date picker
   from?: string;
   to?: string;
   bookingRef?: string;
@@ -13,11 +13,28 @@ export interface LetterDetails {
   today: string;
 }
 
+/** Step 2 facts the passenger confirms. Without them the NCAA letter is only a draft. */
+export interface Escalation {
+  /** the passenger ticked "I have already contacted the airline" */
+  contacted: boolean;
+  /** the date the passenger actually contacted the airline, YYYY-MM-DD */
+  contactDate?: string;
+  /** did the airline reply? */
+  airlineReply?: "none" | "refused" | "unresolved";
+}
+
 export interface Letters {
   airline: string;
   ncaa: string;
-  escalationDate: string; // YYYY-MM-DD
+  /** the response date this letter asks the airline for (today + 14 days); not a regulatory deadline */
+  responseDate: string; // YYYY-MM-DD
+  /** @deprecated kept for older callers: same as responseDate */
+  escalationDate: string;
+  /** true when the NCAA letter is a draft because the airline hasn't been contacted (or no date was given) */
+  ncaaDraft: boolean;
 }
+
+export const NCAA_DRAFT_LABEL = "DRAFT (send Step 1 to the airline first)";
 
 const or = (v: string | undefined, placeholder: string) => (v && v.trim() ? v.trim() : placeholder);
 
@@ -29,10 +46,30 @@ export function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function isISODate(s: string | undefined): s is string {
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  try {
+    return addDays(s, 0) === s;
+  } catch {
+    return false;
+  }
+}
+
 export function longDate(isoDate: string): string {
   const [y, mo, d] = isoDate.split("-").map(Number);
   const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   return `${d} ${months[mo - 1]} ${y}`;
+}
+
+/** a date typed or picked by the passenger, written the way a letter writes it */
+export function displayDate(v: string | undefined): string | undefined {
+  if (!v) return v;
+  return isISODate(v.trim()) ? longDate(v.trim()) : v;
+}
+
+/** true when Part 19 gives no money at all for this claim, not even conditional compensation */
+export function noCashOwed(r: ClaimResult): boolean {
+  return r.lines.length === 0 && r.atRisk.length === 0 && r.conditional.length === 0;
 }
 
 function whatHappened(r: ClaimResult): string {
@@ -44,9 +81,15 @@ function whatHappened(r: ClaimResult): string {
   return `arrived without my checked bag, which was still not delivered ${hoursText(i.bagLateMinutes ?? 0)} after arrival`;
 }
 
+function wantsNewFlight(r: ClaimResult): boolean {
+  return r.input.disruption !== "bag" && r.input.choice === "reroute";
+}
+
 function causeSentence(r: ClaimResult): string {
   const c = r.input.cause;
   if (r.input.disruption === "bag") return "";
+  const hasComp = [...r.lines, ...r.atRisk, ...r.conditional].some((l) => l.key === "compensation");
+  if (!hasComp) return "";
   if (c === "extraordinary") {
     return "You have said the cause was outside your control. Part 19 lets you refuse compensation only if you prove that the cause was beyond your control and could not have been avoided with all reasonable measures. Please send me that proof in writing; until then I claim the compensation below.";
   }
@@ -56,32 +99,46 @@ function causeSentence(r: ClaimResult): string {
   return "The cause was within your control, so no exemption applies.";
 }
 
+function lineText(l: ClaimResult["lines"][number], suffix = ""): string {
+  return `- ${l.label}: ${formatMoney(l.minor, l.currency)}${l.math ? ` (${l.math})` : ""} [NCAR 2023 ${l.cite}]${suffix}`;
+}
+
 function moneyList(r: ClaimResult): string[] {
-  const out = r.lines.map((l) => `- ${l.label}: ${formatMoney(l.minor, l.currency)}${l.math ? ` (${l.math})` : ""} [NCAR 2023 ${l.cite}]`);
-  for (const l of r.atRisk) out.push(`- ${l.label}: ${formatMoney(l.minor, l.currency)}${l.math ? ` (${l.math})` : ""} [NCAR 2023 ${l.cite}], unless you prove extraordinary circumstances`);
+  const out = r.lines.map((l) => lineText(l));
+  for (const l of r.atRisk) out.push(lineText(l, ", unless you prove extraordinary circumstances"));
+  for (const l of r.conditional) out.push(lineText(l, ", subject to the departure and arrival times of the flight you offered"));
   return out;
 }
 
-function totalText(r: ClaimResult, includeAtRisk: boolean): string {
+function totalText(r: ClaimResult): string {
   const sums = new Map<string, number>();
-  const all = includeAtRisk ? [...r.lines, ...r.atRisk] : r.lines;
-  for (const l of all) sums.set(l.currency, (sums.get(l.currency) ?? 0) + l.minor);
+  for (const l of [...r.lines, ...r.atRisk, ...r.conditional]) sums.set(l.currency, (sums.get(l.currency) ?? 0) + l.minor);
   return [...sums.entries()].map(([c, m]) => formatMoney(m, c as "NGN" | "USD")).join(" + ") || "nothing in cash";
 }
 
-export function buildLetters(r: ClaimResult, d: LetterDetails): Letters {
+export function buildLetters(r: ClaimResult, d: LetterDetails, e: Escalation = { contacted: false }): Letters {
   const name = or(d.passengerName, "[Your full name]");
   const airline = or(d.airline, "[Airline]");
   const flight = or(d.flightNumber, "[Flight number]");
-  const date = or(d.flightDate, "[Flight date]");
+  const date = or(displayDate(d.flightDate), "[Flight date]");
   const route = `${or(d.from, "[From]")} to ${or(d.to, "[To]")}`;
   const ref = or(d.bookingRef, "[Booking reference]");
-  const escalationDate = addDays(d.today, 14);
+  const responseDate = addDays(d.today, 14);
   const sent = longDate(d.today);
-  const due = longDate(escalationDate);
+  const respondBy = longDate(responseDate);
   const money = moneyList(r);
   const care = r.care.map((c) => `- ${c.label} [NCAR 2023 ${c.cite}]`);
-  const claimTotal = totalText(r, true);
+  const claimTotal = totalText(r);
+  const newFlight = wantsNewFlight(r);
+  const hasMoney = money.length > 0;
+
+  const request = newFlight
+    ? hasMoney
+      ? `I ask you to re-route me on a new flight to my final destination under comparable transport conditions, at the earliest opportunity [NCAR 2023 19.9.1.1(b)], and to pay the compensation above by ${respondBy}, the response date I request in this letter.`
+      : `I ask you to re-route me on a new flight to my final destination under comparable transport conditions, at the earliest opportunity [NCAR 2023 19.9.1.1(b)], and to confirm this in writing by ${respondBy}, the response date I request in this letter.`
+    : hasMoney
+      ? `Please pay by ${respondBy}, the response date I request in this letter.`
+      : `Please reply by ${respondBy}, the response date I request in this letter.`;
 
   const airlineLetter = [
     `To: ${airline}, Consumer Affairs Unit`,
@@ -93,18 +150,17 @@ export function buildLetters(r: ClaimResult, d: LetterDetails): Letters {
     `My flight ${flight} from ${route} on ${date} ${whatHappened(r)}.`,
     causeSentence(r),
     "",
-    money.length ? "Under the Nigeria Civil Aviation Regulations 2023, Part 19 (Consumer Protection), you owe me:" : "",
+    hasMoney ? "Under the Nigeria Civil Aviation Regulations 2023, Part 19 (Consumer Protection), I claim:" : "",
     ...money,
-    money.length ? `Total claimed: ${claimTotal}.` : "",
+    hasMoney ? `Total claimed: ${claimTotal}.` : "",
+    newFlight ? "Instead of a refund, I choose re-routing on a new flight [NCAR 2023 19.9.1.1(b)]." : "",
     "",
     care.length ? "Part 19 also required you to provide, free of charge:" : "",
     ...care,
     care.length ? "If any of this was not provided, I ask you to reimburse what I had to pay for it." : "",
     "",
-    r.deadline ? `${r.deadline.text} [NCAR 2023 ${r.deadline.cite}]` : "",
-    money.length
-      ? `Please pay by ${due}. If this claim is not settled by then, I will lodge a complaint with the Nigerian Civil Aviation Authority under sections 19.22.1.1 and 19.24 of Part 19.`
-      : `Please reply by ${due}. If you don't, I will lodge a complaint with the Nigerian Civil Aviation Authority under sections 19.22.1.1 and 19.24 of Part 19.`,
+    r.deadline ? `Regulatory payment timing: ${r.deadline.text} [NCAR 2023 ${r.deadline.cite}]` : "",
+    `${request} If this claim is not settled, I will lodge a complaint with the Nigerian Civil Aviation Authority under sections 19.22.1.1 and 19.24 of Part 19.`,
     "",
     "Please reply in writing to the contact details on my booking.",
     "",
@@ -114,29 +170,58 @@ export function buildLetters(r: ClaimResult, d: LetterDetails): Letters {
     .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
     .join("\n");
 
+  const dated = e.contacted && isISODate(e.contactDate);
+  const ncaaDraft = !dated;
+  const contact = dated ? longDate(e.contactDate as string) : "[date you contacted the airline]";
+  const replyLine =
+    e.airlineReply === "refused"
+      ? `${airline} replied but did not settle the claim.`
+      : e.airlineReply === "unresolved"
+        ? `${airline} replied, but the claim remains unresolved.`
+        : e.airlineReply === "none"
+          ? `${airline} has not replied.`
+          : "[Say whether the airline replied, refused, or left it unresolved.]";
+
+  const history = dated
+    ? [
+        `On ${contact} I notified ${airline} in writing, claiming ${claimTotal} under Part 19:`,
+        ...money,
+        newFlight ? "I also asked to be re-routed on a new flight." : "",
+        "",
+        `${replyLine} As section 19.24.1.3 requires, I notified the airline first and the complaint remains unresolved. I send this complaint in writing as section 19.24.1.4 provides.`,
+      ]
+    : [
+        `I notified ${airline} in writing on ${contact}, claiming ${claimTotal} under Part 19:`,
+        ...money,
+        newFlight ? "I also asked to be re-routed on a new flight." : "",
+        "",
+        `${replyLine} Section 19.24.1.3 allows a complaint to the Authority after the airline has been notified and the complaint remains unresolved. I send this complaint in writing as section 19.24.1.4 provides.`,
+      ];
+
   const ncaaLetter = [
+    ncaaDraft ? `${NCAA_DRAFT_LABEL}. Fill in the date you contacted the airline before sending.` : "",
+    ncaaDraft ? "" : "",
     "To: The Director General, Nigerian Civil Aviation Authority",
     "Attention: The Director, Consumer Protection",
     "By email: cpd@ncaa.gov.ng (or by hand at an NCAA Consumer Protection desk)",
-    `Date: [date you send this, on or after ${due}]`,
+    "Date: [date you send this]",
     `Subject: Complaint against ${airline} under NCAR 2023 Part 19, flight ${flight} on ${date}`,
     "",
     "Dear Sir or Madam,",
     "",
     `I lodge this complaint under section 19.22.1.1 of Part 19. My flight ${flight} from ${route} on ${date} ${whatHappened(r)}.`,
     "",
-    `On ${sent} I wrote to ${airline} claiming ${claimTotal} under Part 19:`,
-    ...money,
+    ...history,
     "",
-    `The claim was not settled by ${due}, 14 days later. As section 19.24.1.3 requires, I notified the airline first and the complaint remains unresolved. I send this complaint in writing as section 19.24.1.4 provides.`,
-    "",
-    `I ask the Authority to direct ${airline} to pay what Part 19 requires. I attach copies (not originals) of my ticket or booking confirmation (${ref}), my boarding pass or baggage tag, my letter to the airline, and any reply I received.`,
+    `I ask the Authority to direct ${airline} to ${newFlight ? "re-route me and " : ""}pay what Part 19 requires. I attach copies (not originals) of my ticket or booking confirmation (${ref}), my boarding pass or baggage tag, my letter to the airline, and any reply I received.`,
     "",
     "Yours faithfully,",
     name,
     "[Your phone number]",
     "[Your contact address]",
-  ].join("\n");
+  ]
+    .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+    .join("\n");
 
-  return { airline: airlineLetter, ncaa: ncaaLetter, escalationDate };
+  return { airline: airlineLetter, ncaa: ncaaLetter, responseDate, escalationDate: responseDate, ncaaDraft };
 }
